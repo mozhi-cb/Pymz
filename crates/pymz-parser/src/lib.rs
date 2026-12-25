@@ -512,7 +512,9 @@ mod tests {
 
     #[test]
     fn discovery_directory() {
-        let root = std::env::temp_dir().join("pymz-parser-discover");
+        // Identifier-safe name: a hyphenated directory yields an invalid
+        // package name (name == "") exactly like the Python reference.
+        let root = std::env::temp_dir().join("pymz_parser_discover");
         let _ = fs::remove_dir_all(&root);
         write_package(
             &root,
@@ -526,11 +528,11 @@ mod tests {
             ],
         );
         let package = discover(&root).unwrap();
-        assert_eq!(package.name, "pymz-parser-discover");
+        assert_eq!(package.name, "pymz_parser_discover");
         assert_eq!(package.modules.len(), 3);
         let names: Vec<&str> = package.modules.iter().map(|m| m.module.as_str()).collect();
-        assert!(names.contains(&"pymz-parser-discover"));
-        assert!(names.contains(&"pymz-parser-discover.math.fast"));
+        assert!(names.contains(&"pymz_parser_discover"));
+        assert!(names.contains(&"pymz_parser_discover.math.fast"));
         // data.txt is a data file; excluded dirs are skipped.
         assert_eq!(package.data_files.len(), 1);
         assert_eq!(package.data_files[0].relpath, "data.txt");
@@ -557,7 +559,7 @@ mod tests {
 
     #[test]
     fn resolution_internal_external_errors() {
-        let root = std::env::temp_dir().join("pymz-parser-resolve");
+        let root = std::env::temp_dir().join("pymz_parser_resolve");
         let _ = fs::remove_dir_all(&root);
         write_package(
             &root,
@@ -569,22 +571,26 @@ mod tests {
         );
         let package = discover(&root).unwrap();
         let resolved = resolve_package_imports(&package);
-        let init = &resolved["pymz-parser-resolve"];
+        let init = &resolved["pymz_parser_resolve"];
         // `from .math import fast` edges to the namespace prefix (math)
         // and the module (math.fast).
         assert_eq!(
             init.internal,
             vec![
-                "pymz-parser-resolve.math".to_string(),
-                "pymz-parser-resolve.math.fast".to_string(),
+                "pymz_parser_resolve.math".to_string(),
+                "pymz_parser_resolve.math.fast".to_string(),
             ]
         );
-        let fast = &resolved["pymz-parser-resolve.math.fast"];
+        let fast = &resolved["pymz_parser_resolve.math.fast"];
         assert_eq!(fast.external, vec![("os".to_string(), "stdlib".to_string())]);
-        // `from . import helper` resolves against the parent package (math)
-        // for a plain module: math.helper.
-        assert!(fast.internal.contains(&"pymz-parser-resolve.math".to_string()));
-        assert!(fast.internal.contains(&"pymz-parser-resolve.math.helper".to_string()));
+        // `from . import helper` in a plain module resolves to the parent
+        // package's submodule only — the bare parent is an ancestor of
+        // this module and is never an edge (matching the Python
+        // reference: only math.helper appears).
+        assert_eq!(
+            fast.internal,
+            vec!["pymz_parser_resolve.math.helper".to_string()]
+        );
         assert!(!fast.errors.is_empty());
         assert!(fast.errors[0].contains("missing"));
         let _ = fs::remove_dir_all(&root);
