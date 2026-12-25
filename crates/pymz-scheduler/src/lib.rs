@@ -118,7 +118,7 @@ fn trace_cycle(start: &str, edges: &BTreeMap<String, Vec<String>>) -> Vec<String
             .and_then(|targets| {
                 targets
                     .iter()
-                    .find(|target| path.first().map(|first| *first == *target).unwrap_or(false))
+                    .find(|target| path.first().map(|first| *first == **target).unwrap_or(false))
                     .cloned()
             })
             .or_else(|| {
