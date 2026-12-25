@@ -386,9 +386,13 @@ mod tests {
         let group_text = "os_name == \"nt\" and implementation_name != \"pypy\"";
         let group_paren = "(os_name == \"nt\" and implementation_name != \"pypy\")";
         let parts = split_terms(marker);
-        let stripped_parts: Option<Vec<Option<&str>>> = parts
+        let stripped_parts: Option<Vec<Option<String>>> = parts
             .clone()
-            .map(|list| list.iter().map(|(term, _)| strip_outer_parens(term)).collect());
+            .map(|list| {
+                list.iter()
+                    .map(|(term, _)| strip_outer_parens(term).map(str::to_string))
+                    .collect()
+            });
         assert!(
             !evaluate_marker(marker, &env),
             "debug: parsed={parsed:?} evaluated={evaluated:?} \
