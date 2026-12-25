@@ -325,7 +325,7 @@ pub fn read_entries(data: &[u8]) -> Result<Vec<ZipEntry>> {
     }
     let eocd = eocd.ok_or_else(|| PymzError::new("zip: end record not found".to_string()))?;
     let entry_count = u16le(data, eocd + 10) as usize;
-    let mut directory_offset = u32le(data, eocd + 16) as usize;
+    let directory_offset = u32le(data, eocd + 16) as usize;
 
     let mut entries = Vec::with_capacity(entry_count);
     // Zip64 detection: 0xFFFFFFFF markers mean we refuse (wheels are far

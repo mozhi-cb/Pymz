@@ -133,7 +133,11 @@ pub fn parse_version(text: &str) -> Option<Version> {
     if parts.iter().any(|part| part.is_empty() || !part.chars().all(|c| c.is_ascii_digit())) {
         return None;
     }
-    let release: Option<Vec<u64>> = parts.iter().map(|part| part.parse::<u64>()).collect();
+    let release: Option<Vec<u64>> = parts
+        .iter()
+        .map(|part| part.parse::<u64>())
+        .collect::<Result<Vec<u64>, _>>()
+        .ok();
     Some(Version {
         release: release?,
         pre,

@@ -62,7 +62,7 @@ enum Join {
     Or,
 }
 
-const OPERATORS: [&str; 11] = [
+const OPERATORS: [&str; 10] = [
     "not in", "===", "==", "!=", "~=", ">=", "<=", ">", "<", "in",
 ];
 

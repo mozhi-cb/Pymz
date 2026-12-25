@@ -144,7 +144,7 @@ pub fn select_release(
     if let Some(Json::Obj(entries)) = payload.get("releases") {
         for (version, files) in entries {
             let mut release_files = Vec::new();
-            if let Some(Json::Arr(items)) = files {
+            if let Json::Arr(items) = files {
                 for item in items {
                     let has_sha256 = item
                         .get("digests")
