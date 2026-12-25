@@ -183,18 +183,18 @@ pub fn write_manifest(manifest: &Json, path: &Path) -> Result<PathBuf> {
 /// Read and structurally validate a manifest.
 pub fn read_manifest(path: &Path) -> Result<Json> {
     let text = fs::read_to_string(path)
-        .map_err(|error| PymzError::new(format!("Cannot read manifest {path}: {error}")))?;
+        .map_err(|error| PymzError::new(format!("Cannot read manifest {}: {error}", path.display())))?;
     let data = json_parse(&text)
-        .map_err(|error| PymzError::new(format!("Cannot read manifest {path}: {error}")))?;
+        .map_err(|error| PymzError::new(format!("Cannot read manifest {}: {error}", path.display())))?;
     if data.str_field("schema") != MANIFEST_SCHEMA {
         return Err(PymzError::new(format!(
-            "{path}: not a Pymz build manifest (expected schema {MANIFEST_SCHEMA})"
+            "{}: not a Pymz build manifest (expected schema {MANIFEST_SCHEMA})", path.display()
         )));
     }
     for key in ["package", "mode", "target", "modules", "dependencies", "data_files"] {
         if data.get(key).is_none() {
             return Err(PymzError::new(format!(
-                "{path}: manifest is missing required key {key:?}"
+                "{}: manifest is missing required key {key:?}", path.display()
             )));
         }
     }

@@ -352,13 +352,14 @@ pub fn build_package(
         .clone()
         .ok_or_else(|| PymzError::new("Cython missing. Install with: python -m pip install Cython".to_string()))?;
     let task_refs: Vec<&ModuleTask> = tasks.iter().collect();
-    let generate_results = run_parallel(tasks.len(), jobs, |index| -> Result<PathBuf> {
-        let task = task_refs[index];
+    let generate_results = run_parallel(tasks.len(), jobs, |index| -> Result<PathBuf, String> {
+        let task: &ModuleTask = task_refs[index];
         if task.cached_path.is_some() {
             return Ok(PathBuf::new());
         }
         cythonize_module(&task.source, &task.generated, &task.module, &cython)
             .map(|_| task.generated.clone())
+            .map_err(|error| error.message)
     })
     .map_err(PymzError::new)?;
     let _ = &generate_results;
@@ -386,18 +387,18 @@ pub fn build_package(
         }
     };
     let include_dir: Option<PathBuf> = options.python_include.clone();
-    let compile_results = run_parallel(tasks.len(), jobs, |index| -> Result<PathBuf> {
-        let task = task_refs[index];
+    let compile_results = run_parallel(tasks.len(), jobs, |index| -> Result<PathBuf, String> {
+        let task: &ModuleTask = task_refs[index];
         if let Some(cached) = &task.cached_path {
             if let Some(parent) = task.artifact.parent() {
-                fs::create_dir_all(parent)?;
+                fs::create_dir_all(parent).map_err(|error| error.to_string())?;
             }
             fs::copy(cached, &task.artifact).map_err(|error| {
-                PymzError::new(format!(
+                format!(
                     "cannot copy cache artifact {} -> {}: {error}",
                     cached.display(),
                     task.artifact.display()
-                ))
+                )
             })?;
             return Ok(task.artifact.clone());
         }
@@ -412,7 +413,8 @@ pub fn build_package(
             include_dir.as_deref(),
             &linker_flags,
             options.debug_info,
-        )?;
+        )
+        .map_err(|error| error.message)?;
         Ok(task.artifact.clone())
     })
     .map_err(PymzError::new)?;
@@ -467,20 +469,22 @@ pub fn build_package(
 
     let module_entries: Vec<ModuleEntry> = tasks
         .iter()
-        .map(|task| ModuleEntry {
-            module: task.module.clone(),
-            source: task.relpath.clone(),
-            source_sha256: task.source_sha256.clone(),
-            artifact: task
-                .artifact
-                .strip_prefix(&options.out_dir)
-                .map(|path| path.to_string_lossy().replace('\\', "/"))
-                .unwrap_or_else(|_| task.artifact.display().to_string()),
-            artifact_sha256: sha256_file(&task.artifact)?,
-            imports: task.imports.clone(),
-            external: task.external.clone(),
-            is_package: task.is_package,
-            cached: task.cached_path.is_some(),
+        .map(|task| -> Result<ModuleEntry> {
+            Ok(ModuleEntry {
+                module: task.module.clone(),
+                source: task.relpath.clone(),
+                source_sha256: task.source_sha256.clone(),
+                artifact: task
+                    .artifact
+                    .strip_prefix(&options.out_dir)
+                    .map(|path| path.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_else(|_| task.artifact.display().to_string()),
+                artifact_sha256: sha256_file(&task.artifact)?,
+                imports: task.imports.clone(),
+                external: task.external.clone(),
+                is_package: task.is_package,
+                cached: task.cached_path.is_some(),
+            })
         })
         .collect::<Result<Vec<_>>>()?;
 
