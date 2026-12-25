@@ -42,14 +42,14 @@ jobs:
       - name: Build workspace
         run: |
           set -o pipefail
-          cargo build --workspace 2>&1 | tee build.log
+          cargo build --workspace --color=never 2>&1 | tee build.log
       - name: Test workspace
         run: |
           set -o pipefail
-          cargo test --workspace 2>&1 | tee test.log
+          cargo test --workspace --color=never 2>&1 | tee test.log
       - name: CLI smoke test (native engine)
         run: |
-          cargo run -q -p pymz-cli -- inspect examples/mypackage --json
+          cargo run --color=never -q -p pymz-cli -- inspect examples/mypackage --json
           cargo run -q -p pymz-cli -- --version
       - name: Post compiler errors to the PR
         if: failure()
