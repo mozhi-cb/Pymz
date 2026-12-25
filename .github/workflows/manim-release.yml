@@ -1,0 +1,182 @@
+name: Manim MZX release test
+
+# Real, measured end-to-end test of the PyPI -> MZX release path using manim
+# as the heavyweight workload, on a real Linux AArch64 runner (the priority
+# target). Every gate below must pass for real or the job is red; the only
+# non-gating step is the informational import probe, clearly labeled as such.
+#
+# Gates:
+#   1. `pymz analyze manim` completes the full live-PyPI dependency graph.
+#   2. `pymz convert manim --mode hybrid --vendor-deps` stages and verifies
+#      every wheel (RECORD sha256 + ELF machine check) for linux-aarch64.
+#   3. `pymz convert manim --format mzx` FAILS CLOSED exactly as designed:
+#      exit code 2 plus a written compatibility report (CPython wheels do
+#      not export the MZX ABI; no honest payload path exists yet).
+#   4. The reference MZXL container verifies (both SHA-256 checksums).
+#
+# Informational (never a gate): importing the vendored tree. Wheels do not
+# carry system libraries (pango/cairo), so a failure there identifies a
+# deployment prerequisite, not a Pymz defect.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "manim version to pin (empty = latest release)"
+        required: false
+        default: ""
+  pull_request:
+    paths:
+      - ".github/workflows/manim-release.yml"
+      - "src/mzpy/**"
+      - "pyproject.toml"
+
+jobs:
+  manim-mzx:
+    name: Manim analyze + hybrid convert + MZX gate (Linux AArch64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 50
+    env:
+      MANIM_VERSION: ${{ github.event.inputs.version || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Pymz
+        run: python -m pip install -e ".[dev]"
+
+      - name: "Gate 1: analyze manim (live PyPI metadata, full dependency graph)"
+        timeout-minutes: 30
+        run: |
+          set -o pipefail
+          args=()
+          if [ -n "$MANIM_VERSION" ]; then args=(--version "$MANIM_VERSION"); fi
+          pymz analyze manim "${args[@]}" --target linux-aarch64 --json | tee analyze.json
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          report = json.loads(Path("analyze.json").read_text(encoding="utf-8"))
+          package = report["package"]
+          problems = report.get("problems") or []
+          unparsed = report.get("unparsed_requirements") or []
+          unsupported = report.get("unsupported_for_runtime_free_mzx") or []
+          lines = [
+              "## Manim MZX release test (real measurements, Linux AArch64)",
+              "",
+              f"- Package: {package['name']} {package.get('version')}",
+              f"- Requires Python: {package.get('python_version_required') or '(any)'}",
+              f"- Dependencies resolved: {report.get('dependency_count', 0)}",
+              f"- Problems reported: {len(problems)}",
+              f"- Unparsed requirements: {len(unparsed)}",
+              f"- Unsupported for runtime-free MZX: {len(unsupported)} "
+              "(expected: CPython-dependent set, reported honestly)",
+              f"- MZX status: {report.get('mzx_status')}",
+          ]
+          Path(os.environ["GITHUB_STEP_SUMMARY"]).write_text(
+              "\n".join(lines) + "\n", encoding="utf-8"
+          )
+          if problems or unparsed:
+              print("::error::Resolution reported problems; not a passing release test")
+              for problem in problems:
+                  print(f"  problem: {problem}")
+              for requirement in unparsed:
+                  print(f"  unparsed: {requirement}")
+              raise SystemExit(1)
+          PY
+
+      - name: "Gate 2: hybrid convert with vendored, verified wheels"
+        timeout-minutes: 25
+        run: |
+          args=()
+          if [ -n "$MANIM_VERSION" ]; then args=(--version "$MANIM_VERSION"); fi
+          pymz convert manim "${args[@]}" --mode hybrid --vendor-deps \
+            --target linux-aarch64 --out-dir dist
+          test -f dist/dependencies.json
+          echo "dist tree: $(find dist -type f | wc -l) files, $(du -sh dist | cut -f1)"
+          {
+            echo "### Hybrid tree"
+            echo ""
+            echo "- Files: $(find dist -type f | wc -l)"
+            echo "- Size: $(du -sh dist | cut -f1)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: "Gate 3: --format mzx fails closed with a compatibility report"
+        run: |
+          args=()
+          if [ -n "$MANIM_VERSION" ]; then args=(--version "$MANIM_VERSION"); fi
+          set +e
+          pymz convert manim "${args[@]}" --mode hybrid --format mzx \
+            --target linux-aarch64 --out-dir dist-mzx
+          rc=$?
+          set -e
+          echo "exit code: $rc (expected 2: fail closed)"
+          if [ "$rc" -ne 2 ]; then
+            echo "::error::--format mzx must fail closed (exit 2) until a real MZX-ABI payload path exists; got $rc"
+            exit 1
+          fi
+          report="dist-mzx/manim.compatibility.json"
+          if [ -n "$MANIM_VERSION" ] && [ ! -f "$report" ]; then
+            # the pinned version only changes the selected release, not the name
+            report=$(find dist-mzx -name "*.compatibility.json" | head -1)
+          fi
+          test -f "$report"
+          python - "$report" <<'PY'
+          import json
+          import sys
+
+          report = json.loads(open(sys.argv[1]).read())
+          assert report["schema"] == "pymz-compatibility/1", report["schema"]
+          assert report["mzx_status"] == "pending", report["mzx_status"]
+          assert report["mzx_blockers"], "fail-closed report must state the blocker"
+          print("compatibility report OK:", sys.argv[1])
+          PY
+          {
+            echo "- MZX gate: fails closed as designed (exit 2 + compatibility report)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: "Gate 4: reference MZXL container verifies"
+        run: |
+          pymz verify tests/fixtures/mzx/Input.mzx
+          {
+            echo "- Reference MZXL container: payload + container SHA-256 verified"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: "Informational: import probe of the vendored tree (NOT a gate)"
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          # Wheels do not carry system libraries (pango, cairo, ...). A failure
+          # here identifies a deployment prerequisite on the target host, not
+          # a Pymz defect, so it is reported without gating the release test.
+          python -c "import sys; sys.path.insert(0, 'dist/manim'); import manim; print('manim import OK', manim.__version__)"
+          {
+            echo "- Import probe: passed (root package imports on the runner)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Collect reports
+        if: always()
+        run: |
+          {
+            echo "### Files"
+            echo '```'
+            find dist -type f | sort | head -200
+            echo '```'
+            echo "total: $(find dist -type f | wc -l) files"
+          } > tree-report.txt 2>/dev/null || echo "no dist tree" > tree-report.txt
+          du -sh dist dist-mzx > sizes.txt 2>/dev/null || true
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: manim-mzx-release-test
+          path: |
+            analyze.json
+            tree-report.txt
+            sizes.txt
+            dist/dependencies.json
+            dist-mzx/*.compatibility.json
+          if-no-files-found: warn
