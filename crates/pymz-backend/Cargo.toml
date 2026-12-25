@@ -8,4 +8,3 @@ license.workspace = true
 [dependencies]
 pymz-util = { path = "../pymz-util" }
 pymz-linker = { path = "../pymz-linker" }
-pymz-toolchain = { path = "../pymz-toolchain" }

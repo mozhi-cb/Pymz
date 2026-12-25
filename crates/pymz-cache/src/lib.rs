@@ -225,7 +225,7 @@ impl BuildCache {
         {
             let path = entry.path();
             if path.is_dir() {
-                for item in fs::read_dir(&path).flatten() {
+                for item in fs::read_dir(&path).into_iter().flatten() {
                     if item.path().is_file() {
                         let _ = fs::remove_file(item.path());
                         removed += 1;
