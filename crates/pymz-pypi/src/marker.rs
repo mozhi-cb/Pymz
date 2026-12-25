@@ -379,10 +379,14 @@ mod tests {
     #[test]
     fn parenthesized_groups() {
         let env = env();
-        assert!(!evaluate_marker(
-            "(os_name == \"nt\" and implementation_name != \"pypy\") and extra == \"dev\"",
-            &env
-        ));
+        let marker =
+            "(os_name == \"nt\" and implementation_name != \"pypy\") and extra == \"dev\"";
+        let parsed = parse_node(marker);
+        let evaluated = parsed.as_ref().and_then(|node| node.evaluate(&env));
+        assert!(
+            !evaluate_marker(marker, &env),
+            "debug: parsed={parsed:?} evaluated={evaluated:?}"
+        );
         assert!(evaluate_marker(
             "(os_name == \"posix\" or sys_platform == \"win32\") and python_version >= \"3\"",
             &env
