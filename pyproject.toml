@@ -18,6 +18,7 @@ dev = ["Cython>=3.0", "pytest>=8.0", "ruff>=0.6"]
 
 [project.scripts]
 mzpy = "mzpy.cli:main"
+pymz = "mzpy.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

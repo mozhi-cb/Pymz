@@ -3,6 +3,10 @@ __pycache__/
 *.so
 *.o
 *.cpp
+# Real ELF fixtures committed for architecture-validation tests.
+!tests/fixtures/elf/*.so
+# The native C++20 core source is a first-class project file.
+!native/mzxpack.cpp
 .pytest_cache/
 .ruff_cache/
 .venv/
@@ -10,5 +14,3 @@ build/
 dist/
 *.egg-info/
 .pymz/
-# Real ELF fixtures committed for architecture-validation tests.
-!tests/fixtures/elf/*.so

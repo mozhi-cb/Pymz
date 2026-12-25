@@ -61,6 +61,10 @@ def fake_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ.get("PATH", ""))
     monkeypatch.setenv("MZPY_TEST_LOG", str(log))
     monkeypatch.setenv("MZPY_TEST_ELF", str(FIXTURES / "elf" / "libaarch64.so"))
+    # Isolated content-addressed cache per test: build-cache behavior is
+    # part of what these tests exercise.
+    monkeypatch.setenv("MZPY_CACHE_DIR", str(tmp_path / "artifact-cache"))
+    monkeypatch.setenv("MZPY_NATIVE_DIR", str(tmp_path / "native"))
     monkeypatch.chdir(tmp_path)
     return {"cc": str(cc), "include": str(include), "log": log, "tmp": tmp_path}
 
@@ -273,14 +277,71 @@ def test_build_target_alias_accepted(fake_tools, capsys) -> None:
     assert code == 0, capsys.readouterr().out
 
 
-def test_verify_mzx_pending(capsys) -> None:
-    assert cli.main(["verify", "thing.mzx"]) == 2
-    assert "pending the Phase 5" in capsys.readouterr().err
+def test_verify_mzx_container_roundtrip(tmp_path: Path, capsys) -> None:
+    from mzpy.mzx import read_container, write_container
+
+    payload = (FIXTURES / "elf" / "libaarch64.so").read_bytes()
+    container = write_container(
+        tmp_path / "demo.mzx",
+        name="demo", version="1.0.0", module="demo",
+        platform="linux-aarch64", payload=payload,
+        exports=[{"name": "hello", "arity": 0}],
+    )
+    assert cli.main(["verify", str(container)]) == 0
+    out = capsys.readouterr().out
+    assert "MZXL v1 container demo 1.0.0 (linux-aarch64)" in out
+    assert "SHA-256 verified" in out
+    decoded = read_container(container)
+    assert decoded.payload == payload
+    assert decoded.exports[0].name == "hello"
 
 
-def test_info_mzx_pending(capsys) -> None:
-    assert cli.main(["info", "thing.mzx"]) == 2
-    assert "pending the Phase 5" in capsys.readouterr().err
+def test_verify_mzx_rejects_tampering(tmp_path: Path, capsys) -> None:
+    from mzpy.mzx import write_container
+
+    payload = (FIXTURES / "elf" / "libaarch64.so").read_bytes()
+    container = write_container(
+        tmp_path / "demo.mzx",
+        name="demo", version="1.0.0", module="demo",
+        platform="linux-aarch64", payload=payload,
+        exports=[{"name": "hello", "arity": 0}],
+    )
+    data = bytearray(container.read_bytes())
+    data[-1] ^= 0xFF  # corrupt the payload
+    container.write_bytes(data)
+    assert cli.main(["verify", str(container)]) == 2
+    assert "SHA-256 mismatch" in capsys.readouterr().err
+
+
+def test_info_mzx_container(tmp_path: Path, capsys) -> None:
+    from mzpy.mzx import write_container
+
+    payload = (FIXTURES / "elf" / "libaarch64.so").read_bytes()
+    container = write_container(
+        tmp_path / "demo.mzx",
+        name="demo", version="2.0.0", module="demo",
+        platform="linux-aarch64", payload=payload,
+        exports=[{"name": "hello", "arity": 0}, {"name": "add", "arity": 2}],
+    )
+    assert cli.main(["info", str(container)]) == 0
+    out = capsys.readouterr().out
+    assert "MZX library container demo 2.0.0" in out
+    assert "exports:   2" in out
+    assert "container integrity verified" in out
+
+
+def test_verify_mzx_wrong_magic_fails(tmp_path: Path, capsys) -> None:
+    fake = tmp_path / "fake.mzx"
+    fake.write_bytes(b"NOTM" + b"\x00" * 200)
+    assert cli.main(["verify", str(fake)]) == 2
+    assert "not an MZXL container" in capsys.readouterr().err
+
+
+def test_verify_mzx_bad_header_fails(tmp_path: Path, capsys) -> None:
+    fake = tmp_path / "fake.mzx"
+    fake.write_bytes(b"MZXL" + b"\x00" * 200)
+    assert cli.main(["verify", str(fake)]) == 2
+    assert "unsupported container format version" in capsys.readouterr().err
 
 
 def test_clean_removes_artifacts(fake_tools, capsys) -> None:
