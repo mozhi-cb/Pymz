@@ -28,6 +28,8 @@ jobs:
   rust:
     name: Rust engine (build + test)
     runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust
@@ -38,13 +40,39 @@ jobs:
           sudo apt-get install -y g++
           g++ --version | head -1
       - name: Build workspace
-        run: cargo build --workspace
+        run: |
+          set -o pipefail
+          cargo build --workspace 2>&1 | tee build.log
       - name: Test workspace
-        run: cargo test --workspace
+        run: |
+          set -o pipefail
+          cargo test --workspace 2>&1 | tee test.log
       - name: CLI smoke test (native engine)
         run: |
           cargo run -q -p pymz-cli -- inspect examples/mypackage --json
           cargo run -q -p pymz-cli -- --version
+      - name: Post compiler errors to the PR
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          {
+            echo "### Rust compiler output (commit ${GITHUB_SHA::7})"
+            echo
+            echo '```rust'
+            {
+              grep -E "^(error|warning)" -A 10 build.log 2>/dev/null || true
+              grep -E "^(error|warning|test failures|failures:)" -A 10 test.log 2>/dev/null || true
+              tail -5 build.log 2>/dev/null || true
+            } | head -220
+            echo '```'
+          } > comment.md
+          if [ -n "$PR" ]; then
+            gh pr comment "$PR" --body-file comment.md
+          else
+            cat comment.md
+          fi
 
   build-native-arm64:
     name: Native build (Linux AArch64)
