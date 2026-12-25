@@ -135,23 +135,20 @@ impl Flags {
                         }
                     };
                 }
-            } else if let Some(name) = arg.strip_prefix('-')
-                && arg.len() > 1
-                && !arg.starts_with("--")
-            {
-                let short = short_to_long(name);
-                match short {
+            } else if arg.len() > 1 && !arg.starts_with("--") && arg.starts_with('-') {
+                let name = &arg[1..];
+                match short_to_long(name) {
                     Some((key, expects_value)) if value_flags.contains(&key) => {
                         if expects_value {
                             index += 1;
                             let value = args.get(index).cloned().ok_or_else(|| {
                                 PymzError::new(format!("missing value for -{name}"))
                             })?;
-                            flags.values.insert(key, value);
+                            flags.values.insert(key.to_string(), value);
                         }
                     }
                     Some((key, _)) => {
-                        flags.switches.insert(key);
+                        flags.switches.insert(key.to_string());
                     }
                     None => {
                         flags.positional.push(arg.to_string());
@@ -507,7 +504,7 @@ fn inspect_mzx(path: &Path, json_output: bool) -> Result<i32> {
         println!("{}", json_dumps_sorted(&value));
         return Ok(0);
     }
-    println!("{path}: MZX library container {} {}", info.name, info.version);
+    println!("{}: MZX library container {} {}", path.display(), info.name, info.version);
     println!("  format:    MZXL v{}, ABI v{}", info.format_version, info.abi);
     println!("  module:    {}", info.module);
     println!("  platform:  {}", info.platform);
@@ -535,8 +532,8 @@ fn command_verify(args: &[String]) -> Result<i32> {
                 println!("   payload and container SHA-256 verified; no code executed");
                 Ok(0)
             }
-            Err(error) => {
-                error(&error.message);
+            Err(failure) => {
+                error(&failure.message);
                 Ok(2)
             }
         }
