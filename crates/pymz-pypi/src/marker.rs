@@ -109,7 +109,7 @@ fn parse_term(text: &str) -> Option<Term> {
 /// Strip balanced wrapping parentheses; None when unbalanced.
 fn strip_outer_parens(text: &str) -> Option<&str> {
     let mut work = text.trim();
-    while let Some(body) = work.strip_prefix('(').filter(|_| work.ends_with(')')) {
+    while let Some(body) = work.strip_prefix('(').and_then(|rest| rest.strip_suffix(')')) {
         // Verify the opening paren matches the FINAL closing paren.
         let mut depth = 0i32;
         let mut wraps = false;
@@ -221,18 +221,9 @@ fn parse_node(text: &str) -> Option<Node> {
         }
         if inner == term_text.as_str() {
             // Neither a term nor a parenthesized group: unsupported.
-            eprintln!("parse_node TRACE equal-reject part={term_text:?}");
             return None;
         }
-        let group = match parse_node(inner) {
-            Some(node) => node,
-            None => {
-                eprintln!(
-                    "parse_node TRACE text={text:?} part={term_text:?} inner={inner:?} -> group None"
-                );
-                return None;
-            }
-        };
+        let group = parse_node(inner)?;
         items.push((Item::Group(Box::new(group)), join));
     }
     if items.is_empty() {
@@ -388,30 +379,10 @@ mod tests {
     #[test]
     fn parenthesized_groups() {
         let env = env();
-        let marker =
-            "(os_name == \"nt\" and implementation_name != \"pypy\") and extra == \"dev\"";
-        let parsed = parse_node(marker);
-        let evaluated = parsed.as_ref().and_then(|node| node.evaluate(&env));
-        let group_text = "os_name == \"nt\" and implementation_name != \"pypy\"";
-        let group_paren = "(os_name == \"nt\" and implementation_name != \"pypy\")";
-        let parts = split_terms(marker);
-        let stripped_parts: Option<Vec<Option<String>>> = parts
-            .clone()
-            .map(|list| {
-                list.iter()
-                    .map(|(term, _)| strip_outer_parens(term).map(str::to_string))
-                    .collect()
-            });
-        assert!(
-            !evaluate_marker(marker, &env),
-            "debug: parsed={parsed:?} evaluated={evaluated:?} \
-             top_strip={:?} parts={parts:?} stripped={stripped_parts:?} \
-             group_term={:?} group_node={:?} group_paren_strip={:?}",
-            strip_outer_parens(marker),
-            parse_term(group_text),
-            parse_node(group_text),
-            strip_outer_parens(group_paren),
-        );
+        assert!(!evaluate_marker(
+            "(os_name == \"nt\" and implementation_name != \"pypy\") and extra == \"dev\"",
+            &env
+        ));
         assert!(evaluate_marker(
             "(os_name == \"posix\" or sys_platform == \"win32\") and python_version >= \"3\"",
             &env
