@@ -216,10 +216,11 @@ mod tests {
         let root = std::env::temp_dir().join("pymz-backend-cython");
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
+        // The stub honors the -o argument so the output file appears.
         let cython = fake_bin(
             &root,
             "cython",
-            "#!/bin/sh\nexit 0\n",
+            "#!/bin/sh\nout=\" \"\nprev=\"\"\nfor arg in \"$@\"; do\n  if [ \"$prev\" = \"-o\" ]; then out=\"$arg\"; fi\n  prev=\"$arg\"\ndone\n[ -n \"$out\" ] && : > \"$out\"\nexit 0\n",
         );
         let source = root.join("mod.py");
         std::fs::write(&source, "x = 1\n").unwrap();
@@ -252,8 +253,9 @@ mod tests {
         let root = std::env::temp_dir().join("pymz-backend-cross");
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        // On an aarch64 host this is native; force the error path with a
-        // target that can never be native on Linux (android without NDK).
+        // Cross without a compiler fails first (matching the Python
+        // reference, which checks the generic cross rule before the
+        // Android sysroot rule).
         let error = compile_shared(
             &root.join("g.cpp"),
             &root.join("g.so"),
@@ -263,6 +265,24 @@ mod tests {
             None,
             None,
             None,
+            &[],
+            false,
+        )
+        .unwrap_err();
+        assert!(error.message.contains("Cross compilation requires"));
+        // With a compiler and include directory, Android still demands
+        // an explicit sysroot.
+        let include = root.join("include");
+        std::fs::create_dir_all(&include).unwrap();
+        let error = compile_shared(
+            &root.join("g.cpp"),
+            &root.join("g.so"),
+            "android-arm64",
+            "2",
+            Some("clang++"),
+            None,
+            None,
+            Some(include.as_path()),
             &[],
             false,
         )
