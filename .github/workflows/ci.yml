@@ -7,6 +7,7 @@ on:
 
 jobs:
   test:
+    name: Unit tests (x86-64)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -20,4 +21,43 @@ jobs:
       - name: Test
         run: pytest -q
       - name: CLI smoke test
-        run: mzpy inspect examples/fastmath --json
+        run: |
+          mzpy inspect examples/mypackage --json
+          mzpy inspect examples/circular
+
+  build-native-arm64:
+    name: Native build (Linux AArch64)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install -e ".[dev]"
+      - name: Build example package for linux-aarch64
+        run: |
+          mzpy build examples/mypackage --target linux-aarch64 --out-dir dist
+      - name: Verify output manifest and ELF architecture
+        run: |
+          mzpy verify dist
+          mzpy info dist
+      - name: Import and execute the compiled package
+        run: |
+          cd dist
+          python - <<'PY'
+          import mypackage
+          from mypackage.main import hypotenuse, describe
+          from mypackage.utils.helper import label
+          from mypackage.math.fast import fast_add, fast_mul
+          assert hypotenuse(3, 4) == 5.0
+          assert describe(-1.0) == "negative" and label(0) == "zero"
+          assert fast_add(2, 3) == 5 and fast_mul(2, 3) == 6
+          print("import test OK, mypackage", mypackage.__version__)
+          PY
+      - name: Run full test suite on AArch64
+        run: pytest -q
+
+  # Android ARM64 CI is intentionally absent until a real NDK build with
+  # Android-target CPython headers is wired up (Phase 4). Pymz never
+  # reports an Android build from a non-Android toolchain.

@@ -18,6 +18,16 @@ class ModuleReport:
     error: str | None = None
 
 
+def parse_file(path: Path) -> ast.Module:
+    """Parse a source file, raising SyntaxError on invalid input.
+
+    Callers that prefer a report instead of an exception should use
+    :func:`analyze_file`.
+    """
+    source = path.read_text(encoding="utf-8")
+    return ast.parse(source, filename=str(path))
+
+
 def analyze_file(path: Path) -> ModuleReport:
     source = path.read_text(encoding="utf-8")
     try:
