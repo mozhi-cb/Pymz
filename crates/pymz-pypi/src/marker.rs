@@ -221,9 +221,18 @@ fn parse_node(text: &str) -> Option<Node> {
         }
         if inner == term_text.as_str() {
             // Neither a term nor a parenthesized group: unsupported.
+            eprintln!("parse_node TRACE equal-reject part={term_text:?}");
             return None;
         }
-        let group = parse_node(inner)?;
+        let group = match parse_node(inner) {
+            Some(node) => node,
+            None => {
+                eprintln!(
+                    "parse_node TRACE text={text:?} part={term_text:?} inner={inner:?} -> group None"
+                );
+                return None;
+            }
+        };
         items.push((Item::Group(Box::new(group)), join));
     }
     if items.is_empty() {
