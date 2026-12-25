@@ -1,0 +1,8 @@
+[package]
+name = "pymz-util"
+description = "Shared utilities for the Pymz native build engine (SHA-256, JSON, atomic writes)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]

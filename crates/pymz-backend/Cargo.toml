@@ -1,0 +1,11 @@
+[package]
+name = "pymz-backend"
+description = "Cython and C++ compiler invocation with fail-closed cross-compilation rules"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pymz-util = { path = "../pymz-util" }
+pymz-linker = { path = "../pymz-linker" }
+pymz-toolchain = { path = "../pymz-toolchain" }

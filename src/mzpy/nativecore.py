@@ -17,9 +17,14 @@ import subprocess
 from pathlib import Path
 
 #: Source location relative to this file (editable/source checkout).
-#: Wheel installs without native/ gracefully fall back to the Python
-#: implementation; see ensure_mzxpack().
+#: The core was split from a single translation unit into core + CLI;
+#: both files compile together into the mzxpack binary (the argv
+#: protocol and output are unchanged). Wheel installs without native/
+#: gracefully fall back to the Python implementation; see
+#: ensure_mzxpack().
 SOURCE = Path(__file__).resolve().parents[2] / "native" / "mzxpack.cpp"
+CORE_SOURCE = Path(__file__).resolve().parents[2] / "native" / "src" / "mzxpack_core.cpp"
+INCLUDE_DIR = Path(__file__).resolve().parents[2] / "native" / "include"
 
 #: Compilers tried in order; the first one that builds the tool wins.
 COMPILER_CANDIDATES = ("c++", "g++", "clang++")
@@ -42,7 +47,11 @@ def _native_dir() -> Path:
 
 
 def _source_digest() -> str:
-    return hashlib.sha256(SOURCE.read_bytes()).hexdigest()
+    digest = hashlib.sha256()
+    digest.update(SOURCE.read_bytes())
+    if CORE_SOURCE.is_file():
+        digest.update(CORE_SOURCE.read_bytes())
+    return digest.hexdigest()
 
 
 def _find_compiler() -> str | None:
@@ -76,7 +85,10 @@ def ensure_mzxpack(*, force: bool = False) -> Path | None:
         and stamp.read_text(encoding="utf-8").strip() == digest
     ):
         return binary
-    command = [compiler, "-std=c++20", "-O2", str(SOURCE), "-o", str(binary)]
+    command = [
+        compiler, "-std=c++20", "-O2", "-I", str(INCLUDE_DIR),
+        str(CORE_SOURCE), str(SOURCE), "-o", str(binary),
+    ]
     try:
         subprocess.run(command, check=True, timeout=BUILD_TIMEOUT,
                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)

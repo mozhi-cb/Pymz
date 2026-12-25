@@ -25,10 +25,30 @@ jobs:
           mzpy inspect examples/mypackage --json
           mzpy inspect examples/circular
 
+  rust:
+    name: Rust engine (build + test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Install C++20 compiler for the native backend
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++
+          g++ --version | head -1
+      - name: Build workspace
+        run: cargo build --workspace
+      - name: Test workspace
+        run: cargo test --workspace
+      - name: CLI smoke test (native engine)
+        run: |
+          cargo run -q -p pymz-cli -- inspect examples/mypackage --json
+          cargo run -q -p pymz-cli -- --version
+
   build-native-arm64:
     name: Native build (Linux AArch64)
-    runs-on: ubuntu-24.04-arm
-    steps:
+    runs-on: ubuntu-24.04-arm    steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:

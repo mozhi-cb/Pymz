@@ -1,0 +1,9 @@
+[package]
+name = "pymz-cache"
+description = "Content-addressed build artifact cache with atomic writes and usage accounting"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pymz-util = { path = "../pymz-util" }

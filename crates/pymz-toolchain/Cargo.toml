@@ -1,0 +1,9 @@
+[package]
+name = "pymz-toolchain"
+description = "Compiler, Cython, and linker probing with fingerprints for cache keys"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pymz-util = { path = "../pymz-util" }

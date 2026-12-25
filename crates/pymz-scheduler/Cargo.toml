@@ -1,0 +1,9 @@
+[package]
+name = "pymz-scheduler"
+description = "Dependency graph (Tarjan SCC cycles, deterministic topological order) and bounded parallel execution"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pymz-util = { path = "../pymz-util" }
