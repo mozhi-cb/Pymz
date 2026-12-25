@@ -340,6 +340,8 @@ mod tests {
         cache.put(&key, &artifact).unwrap();
         let cached = cache.get(&key).unwrap();
         assert_eq!(fs::read(&cached).unwrap(), b"\x7fELFartifact");
+        // A repeat lookup is another hit (no miss).
+        assert!(cache.get(&key).is_some());
         let stats = cache.stats();
         assert_eq!(stats.entries, 1);
         assert_eq!(stats.bytes, 12);
