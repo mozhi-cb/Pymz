@@ -76,7 +76,6 @@ fn clean_source(source: &str) -> (String, bool) {
             let triple = index + 2 < bytes.len()
                 && bytes[index + 1] == quote
                 && bytes[index + 2] == quote;
-            let start = index;
             index += if triple { 3 } else { 1 };
             let mut terminated = false;
             while index < bytes.len() {

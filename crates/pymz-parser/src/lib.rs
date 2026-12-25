@@ -185,12 +185,13 @@ fn discover_directory(root: &Path) -> Result<Package> {
                 PymzError::new(format!("cannot read {}: {error}", path.display()))
             })?;
             let scan = scan::scan_source(&source);
+            let name_valid = is_identifier(&name) && valid_components(&dotted);
             modules.push(ModuleInfo {
                 path: path.clone(),
                 relpath: format!("{name}/{relpath}"),
                 module: dotted,
                 is_package: is_init,
-                name_valid: is_identifier(&name) && valid_components(&dotted),
+                name_valid,
                 scan,
             });
         } else if !file_name.starts_with('.') {
@@ -240,13 +241,14 @@ fn discover_file(path: &Path) -> Result<Package> {
         fs::read_to_string(path).map_err(|error| PymzError::new(format!("cannot read: {error}")))?;
     let module_scan = scan::scan_source(&source);
     let name_valid = is_identifier(&stem);
+    let module = stem.clone();
     Ok(Package {
         root: path.to_path_buf(),
         name: if name_valid { stem } else { String::new() },
         modules: vec![ModuleInfo {
             path: path.to_path_buf(),
             relpath: file_name,
-            module: stem.clone(),
+            module,
             is_package: false,
             name_valid,
             scan: module_scan,
