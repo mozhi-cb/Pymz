@@ -1,0 +1,9 @@
+[package]
+name = "pymz-parser"
+description = "Package discovery and Python import scanning/resolution without executing source"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pymz-util = { path = "../pymz-util" }

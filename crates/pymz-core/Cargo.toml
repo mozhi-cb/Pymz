@@ -1,0 +1,17 @@
+[package]
+name = "pymz-core"
+description = "Six-stage build engine and deterministic manifests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pymz-util = { path = "../pymz-util" }
+pymz-config = { path = "../pymz-config" }
+pymz-parser = { path = "../pymz-parser" }
+pymz-scheduler = { path = "../pymz-scheduler" }
+pymz-backend = { path = "../pymz-backend" }
+pymz-cache = { path = "../pymz-cache" }
+pymz-toolchain = { path = "../pymz-toolchain" }
+pymz-linker = { path = "../pymz-linker" }
+pymz-mzx = { path = "../pymz-mzx" }

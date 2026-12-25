@@ -1,0 +1,9 @@
+[package]
+name = "pymz-pypi"
+description = "PyPI metadata retrieval, PEP 440 version selection, wheel verification, and hybrid staging"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pymz-util = { path = "../pymz-util" }

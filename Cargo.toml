@@ -1,0 +1,25 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/pymz-util",
+    "crates/pymz-config",
+    "crates/pymz-mzx",
+    "crates/pymz-cache",
+    "crates/pymz-toolchain",
+    "crates/pymz-linker",
+    "crates/pymz-parser",
+    "crates/pymz-scheduler",
+    "crates/pymz-backend",
+    "crates/pymz-pypi",
+    "crates/pymz-core",
+    "crates/pymz-cli",
+]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+
+[profile.release]
+lto = "thin"
+strip = "symbols"

@@ -1,0 +1,22 @@
+[package]
+name = "pymz-cli"
+description = "Pymz command-line interface (native engine)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "pymz"
+path = "src/main.rs"
+
+[dependencies]
+pymz-util = { path = "../pymz-util" }
+pymz-config = { path = "../pymz-config" }
+pymz-core = { path = "../pymz-core" }
+pymz-cache = { path = "../pymz-cache" }
+pymz-linker = { path = "../pymz-linker" }
+pymz-mzx = { path = "../pymz-mzx" }
+pymz-parser = { path = "../pymz-parser" }
+pymz-scheduler = { path = "../pymz-scheduler" }
+pymz-toolchain = { path = "../pymz-toolchain" }
+pymz-pypi = { path = "../pymz-pypi" }

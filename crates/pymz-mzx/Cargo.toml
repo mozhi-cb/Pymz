@@ -1,0 +1,12 @@
+[package]
+name = "pymz-mzx"
+description = "Safe Rust bindings to the C++20 native backend (MZX pack/verify, SHA-256, ELF checks)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pymz-util = { path = "../pymz-util" }
+
+[lints.rust]
+unsafe_code = "warn"

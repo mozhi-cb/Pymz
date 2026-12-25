@@ -79,7 +79,10 @@ def parse_requirement(text: str) -> Requirement:
     elif match.group(4):  # bare form
         specifiers = match.group(4).strip()
     parsed = parse_specifier_set(specifiers)
-    marker = match.group(6)
+    # Group 7 is the marker text itself; group 6 includes the leading
+    # ";", which would defeat marker parsing and (fail-open) activate
+    # every extras-gated dependency as a hard requirement.
+    marker = match.group(7)
     return Requirement(
         raw=text,
         name=name,

@@ -87,17 +87,23 @@ def parse_wheel_filename(filename: str) -> WheelInfo:
 
 
 def wheel_platform_supported(tags: WheelTags, target_name: str) -> bool:
-    """True when any (python, abi, platform) tag triple fits the target."""
+    """True when any (python, abi, platform) tag triple fits the target.
+
+    PEP 600 manylinux tags carry one or more ``_<major>_<minor>`` pairs
+    (e.g. ``manylinux_2_27_aarch64``), older compat tags glue the glibc
+    version to the family (``manylinux2014_aarch64``), and bare
+    ``linux_aarch64`` is the unversioned form — all of them qualify.
+    """
     for platform in tags.platform_tags:
         if platform == "any":
             return True
         if target_name == "linux-aarch64":
-            if re.fullmatch(
-                r"(manylinux|musllinux|linux)[0-9]*_[0-9]*_aarch64", platform
-            ) or platform == "aarch64":
+            if platform == "aarch64" or re.fullmatch(
+                r"(many|musl)?linux(_?[0-9]+)*_aarch64", platform
+            ):
                 return True
         elif target_name == "android-arm64" and re.fullmatch(
-            r"android[0-9]*_[0-9]*_aarch64", platform
+            r"android(_?[0-9]+)*_aarch64", platform
         ):
             # No established manylinux-equivalent exists for Android CPython
             # wheels on PyPI; only explicit android tags would qualify.
