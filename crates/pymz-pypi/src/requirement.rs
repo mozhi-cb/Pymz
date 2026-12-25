@@ -95,6 +95,11 @@ mod tests {
 
     #[test]
     fn unparsable_specifiers_error() {
-        assert!(parse_requirement("x == nonsense?").is_err());
+        // Like the Python reference, junk version text still parses into
+        // a specifier (it simply never matches); malformed syntax (an
+        // operator inside the version, missing name) is what errors.
+        assert!(parse_requirement("x == nonsense?").is_ok());
+        assert!(parse_requirement("x == >= 2").is_err());
+        assert!(parse_requirement("").is_err());
     }
 }

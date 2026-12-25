@@ -83,10 +83,19 @@ fn parse_term(text: &str) -> Option<Term> {
             {
                 return None;
             }
+            // The value must be exactly one quoted literal; a "value"
+            // spanning several quoted segments (unbalanced group text)
+            // is not a term.
             let value = raw_value
                 .strip_prefix('"')
                 .and_then(|v| v.strip_suffix('"'))
-                .or_else(|| raw_value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))?;
+                .filter(|v| !v.contains('"'))
+                .or_else(|| {
+                    raw_value
+                        .strip_prefix('\'')
+                        .and_then(|v| v.strip_suffix('\''))
+                        .filter(|v| !v.contains('\''))
+                })?;
             return Some(Term {
                 var: var.to_string(),
                 op: operator.to_string(),

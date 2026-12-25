@@ -288,7 +288,10 @@ mod tests {
     #[test]
     fn satisfies_sets() {
         let specs = parse_specifier_set(Some("!=3.0.*,!=3.1.*,>=2.7")).unwrap();
-        let candidate = parse_version("1.17.0").unwrap();
+        // 1.17.0 is below >=2.7 (tuple ordering, matching the reference).
+        let old = parse_version("1.17.0").unwrap();
+        assert!(satisfies(&old, Some(&specs)) == Some(false));
+        let candidate = parse_version("3.11.0").unwrap();
         assert!(satisfies(&candidate, Some(&specs)) == Some(true));
         let bad = parse_version("3.0.4").unwrap();
         assert!(satisfies(&bad, Some(&specs)) == Some(false));
