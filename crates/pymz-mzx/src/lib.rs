@@ -373,17 +373,24 @@ pub fn machine_code(arch: &str) -> Option<u16> {
 }
 
 /// Locate the reference test fixtures relative to the workspace root
-/// (used by tests of this crate and by the CLI test suite).
+/// (used by tests of this crate and by the CLI test suite). The search
+/// starts from the current working directory (cargo runs test binaries
+/// with the package directory as CWD) and falls back to the executable
+/// path, walking up ancestors in both cases.
 pub fn workspace_fixtures() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let mut directory = exe.parent()?.to_path_buf();
-    for _ in 0..6 {
-        if directory.join("native").join("CMakeLists.txt").is_file() {
-            return Some(directory.join("tests").join("fixtures"));
+    fn root_of(start: Option<&Path>) -> Option<PathBuf> {
+        let mut directory = start?.to_path_buf();
+        for _ in 0..10 {
+            if directory.join("native").join("CMakeLists.txt").is_file() {
+                return Some(directory);
+            }
+            directory = directory.parent()?.to_path_buf();
         }
-        directory = directory.parent()?.to_path_buf();
+        None
     }
-    None
+    let root = root_of(std::env::current_dir().ok().as_deref())
+        .or_else(|| root_of(std::env::current_exe().ok().as_deref().and_then(Path::parent)))?;
+    Some(root.join("tests").join("fixtures"))
 }
 
 // ------------------------------------------------------------------ tests
