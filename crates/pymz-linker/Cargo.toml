@@ -6,4 +6,3 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-pymz-toolchain = { path = "../pymz-toolchain" }

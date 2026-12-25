@@ -113,14 +113,23 @@ fn trace_cycle(start: &str, edges: &BTreeMap<String, Vec<String>>) -> Vec<String
     visited.insert(start.to_string());
     let mut current = start.to_string();
     loop {
-        let next = edges
+        let next: Option<String> = edges
             .get(&current)
-            .and_then(|targets| targets.iter().find(|target| path.first().map(|first| first == target).unwrap_or(false)))
+            .and_then(|targets| {
+                targets
+                    .iter()
+                    .find(|target| path.first().map(|first| *first == *target).unwrap_or(false))
+                    .cloned()
+            })
             .or_else(|| {
                 edges
                     .get(&current)
-                    .and_then(|targets| targets.iter().find(|target| !visited.contains(target)))
-                    .cloned()
+                    .and_then(|targets| {
+                        targets
+                            .iter()
+                            .find(|target| !visited.contains(*target))
+                            .cloned()
+                    })
             });
         match next {
             Some(next) => {
@@ -244,6 +253,7 @@ pub fn build_graph(edges_by_module: &BTreeMap<String, Vec<String>>) -> Dependenc
 /// stop the others; the first error (in task order) is returned.
 pub fn run_parallel<T, F>(tasks: usize, jobs: usize, work: F) -> Result<Vec<T>, String>
 where
+    T: Send,
     F: Fn(usize) -> Result<T, String> + Sync,
 {
     if tasks == 0 {
