@@ -2,33 +2,108 @@
 
 Pymz is the Python-to-native compiler bridge for the Mozhi ecosystem.
 
-Goal: compile supported Python modules into optimized native extensions for Linux AArch64 and Android ARM64, then distribute verified artifacts through Mozhi MZX packages.
+Goal: compile supported Python packages into optimized native extensions for Linux AArch64 and Android ARM64, then distribute verified artifacts through Mozhi MZX packages.
 
-**Status: Phase 1 scaffold.** This initial implementation provides static AST inspection, a Cython-to-C++ single-module build path, target validation, tests, and CI. It does not yet claim arbitrary Python-to-native conversion or a self-contained MZX containing native payloads. MZX embedding must use the actual Mozhi packager/runtime resource API; Pymz will not invent an incompatible archive format.
+**Status: Phase 2 complete — multi-module package compilation.** Pymz now compiles complete Python packages (nested directories, relative and absolute imports, package data) into a verified native deployment tree, one extension module per source module, with a reproducible SHA-256 build manifest. MZX packaging remains pending the Phase 5 Mozhi packager integration; the real container/ABI specification has been inspected and is documented in [docs/MZX_SPEC.md](docs/MZX_SPEC.md). Pymz will not invent an incompatible archive format.
 
-## Pipeline
+## Pipeline (Phase 2)
 
-Python source -> AST analysis -> Cython C++ generation -> GCC/Clang/Android NDK -> native extension -> Mozhi FFI and MZX adapter.
+```
+Python package -> discovery -> import resolution -> dependency graph
+    -> Cython C++ (per module, dotted names) -> cross/native C++ compile
+    -> deployment tree + data files + manifest.json
+    -> SHA-256 checksum + ELF architecture verification
+```
 
-Cython extensions normally require a compatible CPython runtime. They are not automatically standalone executables and do not remove Python runtime dependencies.
+Cython extensions require a compatible CPython runtime at load time. They are not standalone executables and do not remove Python runtime dependencies.
 
-## Requirements
+## Install
 
 - Python 3.10+
-- Cython 3.0+
-- GCC or Clang
-- Target CPython development headers
+- Cython 3.0+ (`python -m pip install Cython`)
+- GCC or Clang (native builds) or a cross C++ compiler
+- Target CPython development headers (never host headers for cross builds)
 - Android NDK for Android cross builds
 
-Install: python -m pip install -e ".[dev]"
+```
+python -m pip install -e ".[dev]"
+```
 
-Inspect: mzpy inspect ./examples/fastmath
+## CLI
 
-Build on an AArch64 Linux host: mzpy build ./examples/fastmath/core.py --target linux-aarch64 --python-include /usr/include/python3.12 --out-dir ./dist
+```
+mzpy inspect examples/mypackage            # analysis: modules, imports, graph,
+                                           # cycles, data files, restricted-mode report
+mzpy inspect examples/mypackage --json     # machine-readable form
 
-Android cross builds must provide an Android NDK compiler, target sysroot, and Android-target CPython headers. Host Python headers are never silently reused.
+mzpy build examples/mypackage --target linux-arm64   # alias of linux-aarch64
+mzpy build examples/mypackage --target android-arm64 --cc <ndk-clang> \
+       --python-include <android-python-include> --sysroot <ndk-sysroot>
+mzpy build examples/mypackage --mode native       # CPython extensions (default)
+mzpy build examples/mypackage --mode embedded     # pending: fails closed today
+mzpy build examples/mypackage --mode restricted   # pending: fails closed with a
+                                                   # feature report
+mzpy build examples/mypackage --format mzx        # pending Phase 5: fails closed
+mzpy build examples/mypackage -O 2                # 0, 1, 2, 3, or s
 
-See docs/ARCHITECTURE.md and docs/ROADMAP.md.
+mzpy verify dist/      # re-verify manifest checksums + ELF architecture
+mzpy info dist/        # build metadata: target, modules, dependencies
+mzpy clean             # remove build/ and dist/
+```
+
+Example build output:
+
+```
+Pymz Compiler
+-------------
+Source: examples/mypackage/
+Target: Linux ARM64 (linux-aarch64)
+Backend: Native (Cython C++ -> shared library)
+Optimization: O2
+
+[1/6] Analyzing package
+[2/6] Resolving dependencies
+[3/6] Generating native code
+[4/6] Compiling target binary
+[5/6] Packaging deployment tree
+[6/6] Verifying output
+
+Build completed.
+Output: dist/mypackage (5 module(s), 1 data file(s))
+Manifest: dist/manifest.json
+```
+
+Success is printed only after every stage passes. The verification stage
+re-checks every SHA-256 and parses every produced ELF to confirm it is a
+64-bit little-endian shared object with the requested machine (EM_AARCH64
+for both ARM64 targets).
+
+## Runtime modes
+
+| Mode | Status | Meaning |
+| --- | --- | --- |
+| `native` | implemented | CPython extension modules (`.so`) per package module; needs a compatible CPython at load time |
+| `embedded` | pending | bundle a compatible CPython runtime; fails closed until implemented |
+| `restricted` | pending | compile a static Python subset to runtime-free native code; `mzpy inspect` already reports which features the planned subset cannot support, and `--mode restricted` fails closed with that report |
+
+## Layout
+
+```
+src/mzpy/
+  analyzer.py    AST inspection (Phase 1, preserved)
+  packages.py    package discovery, dotted module names, data files
+  imports.py     absolute/relative import resolution
+  graph.py       dependency graph, cycle detection, build order
+  features.py    restricted-mode unsupported-feature report
+  backend.py     Cython + C++ toolchain (Phase 1 API preserved)
+  builder.py     six-stage package build orchestration
+  manifest.py    reproducible SHA-256 build manifests
+  elfinfo.py     ELF header validation for targets
+  targets.py     target descriptors (linux-aarch64, android-arm64)
+  cli.py         inspect / build / verify / info / clean
+```
+
+See docs/ARCHITECTURE.md, docs/ROADMAP.md, and docs/MZX_SPEC.md.
 
 ## Principles
 
@@ -37,3 +112,4 @@ See docs/ARCHITECTURE.md and docs/ROADMAP.md.
 - Preserve MZX ABI compatibility and verify checksums before loading.
 - Never label a CPython-dependent extension as pure native or standalone.
 - Record target, compiler, flags, Python ABI, and source hashes.
+- Fail closed: unsupported modes and formats report instead of degrading.
