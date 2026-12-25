@@ -418,11 +418,15 @@ mod tests {
         let env = env();
         assert!(requirement_active(None, &env, &[]));
         assert!(!requirement_active(Some("extra == \"gui\""), &env, &[]));
-        assert!(requirement_active(Some("extra == \"gui\""), &env, &["gui"]));
+        assert!(requirement_active(
+            Some("extra == \"gui\""),
+            &env,
+            &["gui".to_string()]
+        ));
         assert!(requirement_active(
             Some("python_full_version >= \"3.13\" or extra == \"gui\""),
             &env,
-            &["gui"]
+            &["gui".to_string()]
         ));
         assert!(!requirement_active(
             Some("python_full_version >= \"3.13\" or extra == \"gui\""),
