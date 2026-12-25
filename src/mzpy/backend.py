@@ -104,8 +104,14 @@ def compile_shared(
     target_triple: str | None = None,
     sysroot: Path | None = None,
     python_include: Path | None = None,
+    extra_flags: list[str] | None = None,
+    debug_info: bool = False,
 ) -> Path:
-    """Compile generated C++ into a shared library for *target_name*."""
+    """Compile generated C++ into a shared library for *target_name*.
+
+    ``extra_flags`` carries performance-architecture selections (LLD,
+    debug info) so callers control the toolchain without env vars.
+    """
     target = get_target(target_name)
     native = host_matches(target)
     if not native and not (compiler and python_include):
@@ -120,11 +126,16 @@ def compile_shared(
     if not cc:
         raise BuildError("No C++ compiler selected; pass --cc.")
 
-    command = [cc, "-shared", "-fPIC", f"-O{optimization}", "-DNDEBUG"]
+    command = [cc, "-shared", "-fPIC", f"-O{optimization}"]
+    if debug_info:
+        command.append("-g")
+    else:
+        command.append("-DNDEBUG")
     if target_triple:
         command.append(f"--target={target_triple}")
     if sysroot:
         command.append(f"--sysroot={sysroot}")
+    command.extend(extra_flags or ())
     command.extend([f"-I{include_dir}", str(generated), "-o", str(artifact)])
     command.extend(shlex.split(os.environ.get("MZPY_CXXFLAGS", "")))
     _run(command)

@@ -54,11 +54,15 @@ def _parser() -> argparse.ArgumentParser:
         help="Target (default: host platform when it is supported).",
     )
     build.add_argument(
-        "--mode", choices=["native", "embedded", "restricted"], default="native",
-        help="Runtime mode (default: native CPython extension).",
+        "--mode", default="native",
+        choices=["native", "embedded", "restricted", "fast", "release", "debug",
+                 "portable"],
+        help="Runtime mode, or a build profile: fast (native + O1 + cache), "
+             "release (native + O2), debug (native + O0 + -g), "
+             "portable (runtime-free, pending).",
     )
     build.add_argument(
-        "--format", choices=["native", "mzx"], default="native",
+        "--format", choices=["native", "mzx", "bin"], default="native",
         help="Output format (default: native deployment tree).",
     )
     build.add_argument("--out-dir", type=Path, default=Path("dist"))
@@ -67,8 +71,21 @@ def _parser() -> argparse.ArgumentParser:
     build.add_argument("--sysroot", type=Path)
     build.add_argument("--python-include", type=Path)
     build.add_argument(
-        "-O", "--optimize", default="3", choices=["0", "1", "2", "3", "s"],
-        help="Native optimization level (default: 3).",
+        "-O", "--optimize", default=None, choices=["0", "1", "2", "3", "s"],
+        help="Native optimization level (default depends on the mode/profile).",
+    )
+    build.add_argument(
+        "-j", "--jobs", default="auto", metavar="N|auto",
+        help="Parallel module compilation jobs (default: auto, CPU count "
+             "capped at 8 to protect constrained environments).",
+    )
+    build.add_argument(
+        "--cache", dest="use_cache", action="store_true", default=True,
+        help="Use the content-addressed artifact cache (default).",
+    )
+    build.add_argument(
+        "--no-cache", dest="use_cache", action="store_false",
+        help="Disable the artifact cache for this build.",
     )
 
     convert_cmd = commands.add_parser(
@@ -128,6 +145,33 @@ def _parser() -> argparse.ArgumentParser:
     dependencies_cmd.add_argument("--target", choices=TARGET_CHOICES,
                                   default="linux-aarch64")
     dependencies_cmd.add_argument("--version", dest="pin_version")
+
+    cache_cmd = commands.add_parser(
+        "cache", help="Inspect or clear the Pymz build cache."
+    )
+    cache_sub = cache_cmd.add_subparsers(dest="cache_command", required=True)
+    cache_sub.add_parser("stats", help="Show cache entry/size/hit statistics.")
+    cache_sub.add_parser("clear", help="Delete all cached build artifacts.")
+
+    benchmark_cmd = commands.add_parser(
+        "benchmark", help="Measure build performance on synthetic packages."
+    )
+    benchmark_cmd.add_argument(
+        "--sizes", default="small,medium,large",
+        help="Comma-separated workload sizes (default: small,medium,large).",
+    )
+    benchmark_cmd.add_argument("--modules", type=int, default=None,
+                               help="Override the module count (single size).")
+    benchmark_cmd.add_argument("--cc", help="Compiler for the benchmark builds.")
+    benchmark_cmd.add_argument("--python-include", type=Path)
+    benchmark_cmd.add_argument(
+        "--target-triple",
+        help="Target triple when cross compiling (e.g. aarch64-linux-gnu).",
+    )
+    benchmark_cmd.add_argument("--jobs", default="auto")
+    benchmark_cmd.add_argument("--json", action="store_true")
+    benchmark_cmd.add_argument("--keep", action="store_true",
+                               help="Keep the benchmark workspace for inspection")
 
     commands.add_parser("clean", help="Remove build/ and dist/ artifacts.")
     return parser
@@ -280,6 +324,14 @@ def _inspect_mzx(args: argparse.Namespace) -> int:
     return 0
 
 
+#: Build profiles: --mode aliases that select runtime mode + optimization.
+PROFILES = {
+    "fast": ("native", "1", False),
+    "release": ("native", "2", False),
+    "debug": ("native", "0", True),
+}
+
+
 def _build(args: argparse.Namespace) -> int:
     target_name = args.target
     if target_name is None:
@@ -295,18 +347,43 @@ def _build(args: argparse.Namespace) -> int:
         target_name = host_target.name
     target = get_target(target_name)
 
+    mode = args.mode
+    if mode == "portable":
+        mode = "restricted"  # runtime-free output; backend pending, fail closed
+    debug_info = False
+    optimization = args.optimize
+    if mode in PROFILES:
+        mode, profile_opt, debug_info = PROFILES[mode]
+        if optimization is None:
+            optimization = profile_opt
+    if optimization is None:
+        optimization = "3"
+    if args.format == "bin":
+        print(
+            "pymz: error: --format bin (standalone native executable) requires "
+            "an embedded CPython runtime bundle or the restricted-subset "
+            "compiler; neither is implemented yet. Use --format native "
+            "(CPython extension tree) or --format mzx (MZX container, "
+            "pending the native module backend).",
+            file=sys.stderr,
+        )
+        return 2
+
     backend = {
         "native": "Native (Cython C++ -> shared library)",
         "embedded": "Embedded CPython runtime",
         "restricted": "Restricted native (no CPython runtime)",
-    }[args.mode]
+    }[mode]
+    profile_note = f" (profile {args.mode})" if args.mode in PROFILES else ""
 
     print("Pymz Compiler")
     print("-------------")
     print(f"Source: {args.source}")
     print(f"Target: {target.label} ({target.name})")
-    print(f"Backend: {backend}")
-    print(f"Optimization: O{args.optimize}")
+    print(f"Backend: {backend}{profile_note}")
+    print(f"Optimization: O{optimization}" + (" + debug info" if debug_info else ""))
+    print(f"Jobs: {args.jobs}")
+    print(f"Cache: {'enabled' if args.use_cache else 'disabled'}")
     print()
 
     def progress(stage: int, total: int, label: str) -> None:
@@ -315,14 +392,17 @@ def _build(args: argparse.Namespace) -> int:
     options = BuildOptions(
         source=args.source,
         target_name=target.name,
-        mode=args.mode,
+        mode=mode,
         fmt=args.format,
-        optimization=args.optimize,
+        optimization=optimization,
         out_dir=args.out_dir,
         compiler=args.cc,
         target_triple=args.target_triple,
         sysroot=args.sysroot,
         python_include=args.python_include,
+        jobs=args.jobs,
+        use_cache=args.use_cache,
+        debug_info=debug_info,
     )
     try:
         result = build_package(options, progress=progress, log=print)
@@ -342,6 +422,18 @@ def _build(args: argparse.Namespace) -> int:
     print(f"Manifest: {result.manifest_path}")
     if result.cycles:
         print(f"warning: {len(result.cycles)} circular import(s) recorded in the manifest")
+    timings = result.timings
+    print(
+        f"Elapsed: {timings.total:.2f} s "
+        f"(analyze {timings.analyze:.2f}, resolve {timings.resolve:.2f}, "
+        f"codegen {timings.generate:.2f}, compile {timings.compile:.2f}, "
+        f"package {timings.package:.2f}, verify {timings.verify:.2f}; "
+        f"jobs {result.jobs})"
+    )
+    if result.cache_hits or result.cache_misses:
+        print(
+            f"Cache: {result.cache_hits} hit(s), {result.cache_misses} miss(es)"
+        )
     print("Native extension modules require a compatible CPython runtime at load time.")
     return 0
 
@@ -637,6 +729,56 @@ def _dependencies(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cache(args: argparse.Namespace) -> int:
+    from .cache import BuildCache
+
+    cache = BuildCache(enabled=False)
+    if args.cache_command == "stats":
+        stats = cache.stats().as_dict()
+        print(f"Cache directory: {stats['directory']}")
+        print(f"Entries:         {stats['entries']}")
+        print(f"Size:            {stats['bytes'] / (1024 * 1024):.2f} MiB")
+        print(
+            "Hits/misses are per build run; run `pymz build` and check its "
+            "summary line for current-build statistics."
+        )
+        return 0
+    if args.cache_command == "clear":
+        removed = cache.clear()
+        print(f"Removed {removed} cached artifact(s) from {cache.root}.")
+        return 0
+    return 1
+
+
+def _benchmark(args: argparse.Namespace) -> int:
+    from .benchmark import BenchmarkError, format_report, run_benchmark
+
+    sizes = tuple(
+        part.strip() for part in args.sizes.split(",") if part.strip()
+    )
+    if args.modules is not None and len(sizes) != 1:
+        print("pymz: error: --modules requires exactly one --size.",
+              file=sys.stderr)
+        return 2
+    try:
+        report = run_benchmark(
+            sizes=sizes or ("small",),
+            module_override=args.modules,
+            compiler=args.cc,
+            python_include=args.python_include,
+            target_triple=args.target_triple,
+            jobs=args.jobs,
+        )
+    except BenchmarkError as exc:
+        print(f"pymz: error: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(format_report(report))
+    return 0
+
+
 def _clean(_: argparse.Namespace) -> int:
     removed = []
     for name in ("build", "dist"):
@@ -670,6 +812,10 @@ def main(argv: list[str] | None = None) -> int:
             return _test(args)
         if args.command == "dependencies":
             return _dependencies(args)
+        if args.command == "cache":
+            return _cache(args)
+        if args.command == "benchmark":
+            return _benchmark(args)
         if args.command == "clean":
             return _clean(args)
     except (BuildError, ConvertError, PyPIError, FileNotFoundError, ValueError) as exc:

@@ -61,6 +61,10 @@ def fake_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ.get("PATH", ""))
     monkeypatch.setenv("MZPY_TEST_LOG", str(log))
     monkeypatch.setenv("MZPY_TEST_ELF", str(FIXTURES / "elf" / "libaarch64.so"))
+    # Isolated content-addressed cache per test: build-cache behavior is
+    # part of what these tests exercise.
+    monkeypatch.setenv("MZPY_CACHE_DIR", str(tmp_path / "artifact-cache"))
+    monkeypatch.setenv("MZPY_NATIVE_DIR", str(tmp_path / "native"))
     monkeypatch.chdir(tmp_path)
     return {"cc": str(cc), "include": str(include), "log": log, "tmp": tmp_path}
 

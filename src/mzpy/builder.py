@@ -4,6 +4,17 @@ Stages: analyze package -> resolve dependencies -> generate native code ->
 compile target binaries -> package the deployment tree -> verify output.
 Success is reported only after every stage passes; unsupported modes and
 formats fail closed with actionable errors instead of degrading silently.
+
+Performance architecture (hybrid Mozhi/C++/Python):
+
+- Stage 3 (Cython codegen) and stage 4 (C++ compilation) run per module
+  on a bounded thread pool (``--jobs``), because each step is a subprocess
+  that releases the GIL; output stays in deterministic module order.
+- A content-addressed artifact cache (``--cache``/``--no-cache``) keys on
+  source hash + module name + toolchain identity + flags + target, so a
+  warm rebuild skips codegen and compilation for unchanged modules and
+  never relinks cached artifacts.
+- Linker selection prefers LLD when it is available (``MZPY_LINKER``).
 """
 
 from __future__ import annotations
@@ -11,8 +22,10 @@ from __future__ import annotations
 import os
 import shutil
 import sysconfig
+import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import __version__
@@ -22,8 +35,10 @@ from .backend import (
     check_toolchain,
     compile_shared,
     cythonize_module,
+    find_cython,
     resolve_python_include,
 )
+from .cache import BuildCache, artifact_cache_key, resolve_jobs
 from .elfinfo import validate_artifact
 from .features import scan_tree
 from .graph import DependencyGraph, build_graph
@@ -37,6 +52,7 @@ from .manifest import (
 )
 from .packages import ModuleInfo, Package, PackageError, discover
 from .targets import Target, get_target
+from .toolchain import probe_toolchain
 
 STAGE_TOTAL = 6
 
@@ -63,6 +79,28 @@ class BuildOptions:
     target_triple: str | None = None
     sysroot: Path | None = None
     python_include: Path | None = None
+    jobs: int | str = 1  # parallel module compilation (1 = sequential)
+    use_cache: bool = True
+    debug_info: bool = False
+
+
+@dataclass(frozen=True)
+class BuildTimings:
+    """Measured wall-clock seconds per pipeline stage."""
+
+    analyze: float = 0.0
+    resolve: float = 0.0
+    generate: float = 0.0
+    compile: float = 0.0
+    package: float = 0.0
+    verify: float = 0.0
+
+    @property
+    def total(self) -> float:
+        return (
+            self.analyze + self.resolve + self.generate
+            + self.compile + self.package + self.verify
+        )
 
 
 @dataclass(frozen=True)
@@ -77,6 +115,10 @@ class BuildResult:
     module_count: int
     data_file_count: int
     cycles: tuple[tuple[str, ...], ...]
+    timings: BuildTimings = field(default_factory=BuildTimings)
+    cache_hits: int = 0
+    cache_misses: int = 0
+    jobs: int = 1
 
 
 class _Printer:
@@ -111,6 +153,17 @@ def _python_abi_tag(include_dir: Path | None) -> str:
 
 def _select_compiler(options: BuildOptions, native: bool) -> str | None:
     return options.compiler or os.environ.get("CXX") or ("c++" if native else None)
+
+
+def host_check(options: BuildOptions) -> bool:
+    """Host-matching pre-check used before the toolchain probe."""
+    return _target_host_matches(options.target_name)
+
+
+def _target_host_matches(target_name: str) -> bool:
+    from .targets import host_matches
+
+    return host_matches(get_target(target_name))
 
 
 def _validate_options(options: BuildOptions) -> None:
@@ -240,18 +293,25 @@ def _deployment_relpath(package: Package, relpath: str) -> str:
     return str(Path(*parts[1:]).with_suffix(".so"))
 
 
-def _generate(
-    options: BuildOptions, package: Package, graph: DependencyGraph, out: _Printer
-) -> list[tuple[ModuleInfo, Path, Path]]:
-    """Stage 3: Cython translation of every module in dependency order."""
-    out.stage("Generating native code")
+@dataclass
+class _ModuleTask:
+    """Per-module compilation work item."""
+
+    info: ModuleInfo
+    generated: Path
+    artifact: Path
+    cache_key: str | None = None
+    cached_path: Path | None = None  # cache hit resolved at plan time
+
+
+def _plan_tasks(
+    options: BuildOptions, package: Package, graph: DependencyGraph,
+    toolchain_info, cache: BuildCache,
+) -> list[_ModuleTask]:
     by_name = {info.module: info for info in package.modules}
-    plan: list[tuple[ModuleInfo, Path, Path]] = []
+    tasks: list[_ModuleTask] = []
     for module in graph.order:
         info = by_name[module]
-        # Generated C++ mirrors the source tree (package-prefixed) so
-        # concurrent builds of different packages cannot collide in the
-        # shared work directory.
         generated = options.work_dir / Path(info.relpath).with_suffix(".cpp")
         rel_artifact = _deployment_relpath(package, info.relpath)
         artifact = (
@@ -259,20 +319,68 @@ def _generate(
             if package.root.is_file()
             else options.out_dir / package.name / rel_artifact
         )
-        out.log(f"cython {info.relpath} -> {module}")
-        cythonize_module(info.path, generated, module)
-        plan.append((info, generated, artifact))
-    return plan
+        key = artifact_cache_key(
+            source=info.path,
+            module=module,
+            cython_id=toolchain_info.cython_id,
+            compiler_id=toolchain_info.compiler_id,
+            target_triple=options.target_triple or
+            get_target(options.target_name).triple,
+            optimization=options.optimization,
+            extra_flags=os.environ.get("MZPY_CXXFLAGS", ""),
+            linker=toolchain_info.linker,
+            pymz_version=__version__,
+        )
+        # Single cache lookup per module: the hit/miss decision for both
+        # codegen and compile stages is made here, exactly once.
+        tasks.append(_ModuleTask(
+            info=info, generated=generated, artifact=artifact,
+            cache_key=key, cached_path=cache.get(key),
+        ))
+    return tasks
+
+
+def _generate(
+    options: BuildOptions, package: Package,
+    out: _Printer, tasks: list[_ModuleTask],
+    jobs: int,
+) -> None:
+    """Stage 3: Cython translation of every module (parallel, cached)."""
+    out.stage("Generating native code")
+
+    def codegen(task: _ModuleTask) -> None:
+        if task.cached_path is not None:
+            return
+        cythonize_module(task.info.path, task.generated, task.info.module)
+
+    def report(task: _ModuleTask) -> None:
+        if task.cached_path is not None:
+            out.log(f"cache hit {task.info.module} (codegen skipped)")
+        else:
+            out.log(f"cython {task.info.relpath} -> {task.info.module}")
+
+    if jobs > 1:
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            for _ in pool.map(codegen, tasks):
+                pass
+    else:
+        for task in tasks:
+            codegen(task)
+    for task in tasks:
+        report(task)
 
 
 def _compile(
     options: BuildOptions,
     package: Package,
     resolved: dict[str, ModuleImports],
-    plan: list[tuple[ModuleInfo, Path, Path]],
+    tasks: list[_ModuleTask],
     out: _Printer,
+    cache: BuildCache,
+    toolchain_info,
+    jobs: int,
 ) -> tuple[Path, list[dict[str, object]], dict[str, object]]:
-    """Stage 4: compile each generated module for the target."""
+    """Stage 4: compile each generated module for the target (parallel)."""
     out.stage("Compiling target binary")
     native = check_toolchain(
         options.target_name, options.compiler, options.python_include, options.sysroot
@@ -282,30 +390,57 @@ def _compile(
     if not compiler:
         raise BuildError("No C++ compiler selected; pass --cc.")
 
-    package_dir = (
-        options.out_dir if package.root.is_file() else options.out_dir / package.name
-    )
-    module_entries: list[dict[str, object]] = []
-    for info, generated, artifact in plan:
-        out.log(f"compile {info.module} -> {artifact}")
+    extra_flags: list[str] = []
+    if toolchain_info.linker == "lld":
+        extra_flags.append("-fuse-ld=lld")
+
+    def build(task: _ModuleTask) -> Path:
+        if task.cached_path is not None:
+            task.artifact.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(task.cached_path, task.artifact)
+            return task.artifact
         compile_shared(
-            generated, artifact,
+            task.generated, task.artifact,
             target_name=options.target_name,
             optimization=options.optimization,
             compiler=compiler,
             target_triple=options.target_triple,
             sysroot=options.sysroot,
             python_include=include_dir,
+            extra_flags=extra_flags,
+            debug_info=options.debug_info,
         )
+        if task.cache_key:
+            cache.put(task.cache_key, task.artifact)
+        return task.artifact
+
+    if jobs > 1:
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            artifacts = list(pool.map(build, tasks))
+    else:
+        artifacts = [build(task) for task in tasks]
+    for task, artifact in zip(tasks, artifacts, strict=True):
+        if task.cached_path is not None:
+            out.log(f"cache hit {task.info.module} -> {artifact}")
+        else:
+            out.log(f"compile {task.info.module} -> {artifact}")
+
+    package_dir = (
+        options.out_dir if package.root.is_file() else options.out_dir / package.name
+    )
+    module_entries: list[dict[str, object]] = []
+    for task in tasks:
+        info = task.info
         module_entries.append({
             "module": info.module,
             "source": info.relpath,
             "source_sha256": sha256_file(info.path),
-            "artifact": artifact.relative_to(options.out_dir).as_posix(),
-            "artifact_sha256": sha256_file(artifact),
+            "artifact": task.artifact.relative_to(options.out_dir).as_posix(),
+            "artifact_sha256": sha256_file(task.artifact),
             "imports": list(resolved[info.module].internal),
             "external": dict(resolved[info.module].external),
             "is_package": info.is_package,
+            "cached": task.cached_path is not None,
         })
 
     compiler_meta = {
@@ -313,6 +448,10 @@ def _compile(
         "python_include": include_dir.name,
         "python_abi": _python_abi_tag(options.python_include),
         "toolchain": "native" if native else "cross",
+        "linker": toolchain_info.linker,
+        "cython": toolchain_info.cython_id,
+        "compiler_id": toolchain_info.compiler_id,
+        "jobs": jobs,
     }
     return package_dir, module_entries, compiler_meta
 
@@ -388,27 +527,57 @@ def build_package(
 ) -> BuildResult:
     """Run the full staged build; raises BuildError on any failure."""
     out = _Printer(progress, log)
+    timings = {
+        "analyze": 0.0, "resolve": 0.0, "generate": 0.0,
+        "compile": 0.0, "package": 0.0, "verify": 0.0,
+    }
     _validate_options(options)
     target = get_target(options.target_name)
     _check_layout(options.source, options.out_dir, options.work_dir)
+    jobs = resolve_jobs(options.jobs)
+    cache = BuildCache(enabled=options.use_cache)
 
+    started = time.perf_counter()
     package = _analyze(options, out)
+    timings["analyze"] = time.perf_counter() - started
+
+    started = time.perf_counter()
     resolved, graph = _resolve(package, out)
+    timings["resolve"] = time.perf_counter() - started
 
     if options.mode == "restricted":
         out.stage("Generating native code")
         _restricted_gate(package)
 
-    plan = _generate(options, package, graph, out)
-    package_dir, module_entries, compiler_meta = _compile(
-        options, package, resolved, plan, out
+    # Toolchain fingerprinting happens after analysis so source errors are
+    # reported exactly as before (and restricted builds need no toolchain).
+    toolchain_info = probe_toolchain(
+        _select_compiler(options, host_check(options)), find_cython()
     )
+    tasks = _plan_tasks(options, package, graph, toolchain_info, cache)
+
+    started = time.perf_counter()
+    _generate(options, package, out, tasks, jobs)
+    timings["generate"] = time.perf_counter() - started
+
+    started = time.perf_counter()
+    package_dir, module_entries, compiler_meta = _compile(
+        options, package, resolved, tasks, out, cache, toolchain_info, jobs
+    )
+    timings["compile"] = time.perf_counter() - started
+
+    started = time.perf_counter()
     manifest_path = _package_tree(
         options, package, package_dir, module_entries, compiler_meta,
         graph, resolved, out,
     )
-    _verify(options, module_entries, manifest_path, out)
+    timings["package"] = time.perf_counter() - started
 
+    started = time.perf_counter()
+    _verify(options, module_entries, manifest_path, out)
+    timings["verify"] = time.perf_counter() - started
+
+    stats = cache.stats()
     return BuildResult(
         out_dir=options.out_dir,
         package_dir=package_dir,
@@ -418,4 +587,8 @@ def build_package(
         module_count=len(module_entries),
         data_file_count=len(package.data_files),
         cycles=tuple(tuple(cycle) for cycle in graph.cycles),
+        timings=BuildTimings(**timings),
+        cache_hits=stats.hits,
+        cache_misses=stats.misses,
+        jobs=jobs,
     )

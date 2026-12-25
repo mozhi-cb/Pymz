@@ -26,7 +26,9 @@
 - [x] Real native build + import test in CI on a Linux ARM64 runner.
 
 ## Phase 3 — IR and native backend improvements
-- [ ] Intermediate representation between analysis and code generation.
+- [ ] Intermediate representation between analysis and code generation
+      (native core `mzxpack` already covers hashing, MZX packing, and
+      ELF checking; the IR itself is still pending).
 - [ ] Multi-module Cython builds with shared utility modules.
 - [ ] C++ source and library integration.
 - [ ] NEON optimization hooks for selected hot paths.
@@ -52,9 +54,23 @@
 - [ ] Mozhi FFI loader and typed function bridge (real runtime API).
 
 ## Phase 7 — Performance, caching, and CI
-- [ ] Incremental compilation and build caching keyed on source hashes,
-      compiler version, target configuration, and dependency graph.
-- [ ] Parallel module compilation.
+- [x] Incremental compilation and build caching keyed on source hashes,
+      compiler version, target configuration, and dependency graph
+      (`src/mzpy/cache.py`, `pymz cache stats|clear`).
+- [x] Parallel module compilation (`--jobs auto|N`, CPU-capped for
+      Android/proot safety, `MZPY_MAX_JOBS` override).
+- [x] Native C++20 core for byte-level hot paths with Python fallback
+      (`native/mzxpack.cpp`, `src/mzpy/nativecore.py`), cross-validated
+      in tests against the Python implementation and the reference MZX
+      artifact.
+- [x] Toolchain detection and LLD auto-selection with fallback
+      (`src/mzpy/toolchain.py`).
+- [x] Build profiles (`--mode fast|release|debug|portable`) layered on
+      the existing runtime modes without conflicts; per-stage timing
+      and cache hit/miss reporting in every build summary.
+- [x] `pymz benchmark` with real measured results
+      (docs/BENCHMARKS.md); no fabricated numbers, stub-compiler
+      environments labeled.
 - [ ] Dependency-aware rebuilds; compiler profiling.
 - [ ] CI jobs for Linux ARM64 and Android ARM64 where toolchains exist.
 

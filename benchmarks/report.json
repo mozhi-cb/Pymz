@@ -1,0 +1,328 @@
+{
+  "schema": "pymz-benchmark/1",
+  "jobs": 2,
+  "compiler_stub": false,
+  "lld_available": false,
+  "cache_directory": "/home/user/.cache/pymz/cc",
+  "note": "All values are live measurements from this machine. When compiler_stub is true the C++ compiler is a stub that copies a prebuilt ELF, so compile-stage timings measure orchestration overhead only, not real code generation.",
+  "workloads": [
+    {
+      "size": "small",
+      "modules": 5,
+      "runs": [
+        {
+          "label": "baseline (sequential, no cache)",
+          "ok": true,
+          "total_seconds": 10.52598047200081,
+          "stages": {
+            "analyze": 0.0014,
+            "resolve": 0.001,
+            "codegen": 4.946,
+            "compile": 5.4212,
+            "package": 0.0003,
+            "verify": 0.0019,
+            "measured_total": 10.3718
+          },
+          "cache_hits": 0,
+          "cache_misses": 6,
+          "jobs": 1,
+          "peak_rss_kb": 204372,
+          "artifact_bytes": 1370934,
+          "error": ""
+        },
+        {
+          "label": "parallel (jobs=2, no cache)",
+          "ok": true,
+          "total_seconds": 5.709275131999675,
+          "stages": {
+            "analyze": 0.0014,
+            "resolve": 0.001,
+            "codegen": 2.5862,
+            "compile": 2.9923,
+            "package": 0.0003,
+            "verify": 0.0018,
+            "measured_total": 5.583
+          },
+          "cache_hits": 0,
+          "cache_misses": 6,
+          "jobs": 2,
+          "peak_rss_kb": 204372,
+          "artifact_bytes": 1370934,
+          "error": ""
+        },
+        {
+          "label": "cached cold build",
+          "ok": true,
+          "total_seconds": 5.552090784000029,
+          "stages": {
+            "analyze": 0.0013,
+            "resolve": 0.0009,
+            "codegen": 2.4563,
+            "compile": 2.9312,
+            "package": 0.0002,
+            "verify": 0.0018,
+            "measured_total": 5.3917
+          },
+          "cache_hits": 0,
+          "cache_misses": 6,
+          "jobs": 2,
+          "peak_rss_kb": 204372,
+          "artifact_bytes": 1370886,
+          "error": ""
+        },
+        {
+          "label": "cached warm rebuild (incremental)",
+          "ok": true,
+          "total_seconds": 0.13959580400023697,
+          "stages": {
+            "analyze": 0.0013,
+            "resolve": 0.0009,
+            "codegen": 0.0008,
+            "compile": 0.0078,
+            "package": 0.0003,
+            "verify": 0.002,
+            "measured_total": 0.0132
+          },
+          "cache_hits": 6,
+          "cache_misses": 0,
+          "jobs": 2,
+          "peak_rss_kb": 204372,
+          "artifact_bytes": 1370880,
+          "error": ""
+        },
+        {
+          "label": "incremental (1 of N modules changed)",
+          "ok": true,
+          "total_seconds": 1.8662841320001462,
+          "stages": {
+            "analyze": 0.0013,
+            "resolve": 0.001,
+            "codegen": 0.7617,
+            "compile": 0.9762,
+            "package": 0.0003,
+            "verify": 0.002,
+            "measured_total": 1.7425
+          },
+          "cache_hits": 5,
+          "cache_misses": 1,
+          "jobs": 2,
+          "peak_rss_kb": 204372,
+          "artifact_bytes": 1378529,
+          "error": ""
+        }
+      ]
+    },
+    {
+      "size": "medium",
+      "modules": 20,
+      "runs": [
+        {
+          "label": "baseline (sequential, no cache)",
+          "ok": true,
+          "total_seconds": 36.9132791560005,
+          "stages": {
+            "analyze": 0.0046,
+            "resolve": 0.0033,
+            "codegen": 16.1458,
+            "compile": 20.6219,
+            "package": 0.0005,
+            "verify": 0.0071,
+            "measured_total": 36.7832
+          },
+          "cache_hits": 0,
+          "cache_misses": 21,
+          "jobs": 1,
+          "peak_rss_kb": 204372,
+          "artifact_bytes": 5318400,
+          "error": ""
+        },
+        {
+          "label": "parallel (jobs=2, no cache)",
+          "ok": true,
+          "total_seconds": 20.441677311000603,
+          "stages": {
+            "analyze": 0.0043,
+            "resolve": 0.0038,
+            "codegen": 9.992,
+            "compile": 10.2729,
+            "package": 0.0005,
+            "verify": 0.0065,
+            "measured_total": 20.28
+          },
+          "cache_hits": 0,
+          "cache_misses": 21,
+          "jobs": 2,
+          "peak_rss_kb": 204372,
+          "artifact_bytes": 5318400,
+          "error": ""
+        },
+        {
+          "label": "cached cold build",
+          "ok": true,
+          "total_seconds": 19.436047408000377,
+          "stages": {
+            "analyze": 0.0043,
+            "resolve": 0.0034,
+            "codegen": 9.1431,
+            "compile": 10.1284,
+            "package": 0.0007,
+            "verify": 0.0074,
+            "measured_total": 19.2873
+          },
+          "cache_hits": 0,
+          "cache_misses": 21,
+          "jobs": 2,
+          "peak_rss_kb": 204388,
+          "artifact_bytes": 5318288,
+          "error": ""
+        },
+        {
+          "label": "cached warm rebuild (incremental)",
+          "ok": true,
+          "total_seconds": 0.20994222600074863,
+          "stages": {
+            "analyze": 0.0047,
+            "resolve": 0.0034,
+            "codegen": 0.001,
+            "compile": 0.0401,
+            "package": 0.0006,
+            "verify": 0.0073,
+            "measured_total": 0.057
+          },
+          "cache_hits": 21,
+          "cache_misses": 0,
+          "jobs": 2,
+          "peak_rss_kb": 204388,
+          "artifact_bytes": 5318267,
+          "error": ""
+        },
+        {
+          "label": "incremental (1 of N modules changed)",
+          "ok": true,
+          "total_seconds": 2.180942354000763,
+          "stages": {
+            "analyze": 0.0044,
+            "resolve": 0.0032,
+            "codegen": 0.9307,
+            "compile": 1.0757,
+            "package": 0.0006,
+            "verify": 0.0071,
+            "measured_total": 2.0218
+          },
+          "cache_hits": 20,
+          "cache_misses": 1,
+          "jobs": 2,
+          "peak_rss_kb": 204388,
+          "artifact_bytes": 5325932,
+          "error": ""
+        }
+      ]
+    },
+    {
+      "size": "large",
+      "modules": 50,
+      "runs": [
+        {
+          "label": "baseline (sequential, no cache)",
+          "ok": true,
+          "total_seconds": 94.87663462799992,
+          "stages": {
+            "analyze": 0.0107,
+            "resolve": 0.0082,
+            "codegen": 46.0892,
+            "compile": 48.589,
+            "package": 0.0009,
+            "verify": 0.0168,
+            "measured_total": 94.7147
+          },
+          "cache_hits": 0,
+          "cache_misses": 51,
+          "jobs": 1,
+          "peak_rss_kb": 204388,
+          "artifact_bytes": 13213606,
+          "error": ""
+        },
+        {
+          "label": "parallel (jobs=2, no cache)",
+          "ok": true,
+          "total_seconds": 47.56999214300049,
+          "stages": {
+            "analyze": 0.0102,
+            "resolve": 0.008,
+            "codegen": 22.0236,
+            "compile": 25.3792,
+            "package": 0.0009,
+            "verify": 0.0178,
+            "measured_total": 47.4397
+          },
+          "cache_hits": 0,
+          "cache_misses": 51,
+          "jobs": 2,
+          "peak_rss_kb": 204388,
+          "artifact_bytes": 13213606,
+          "error": ""
+        },
+        {
+          "label": "cached cold build",
+          "ok": true,
+          "total_seconds": 47.638434362000226,
+          "stages": {
+            "analyze": 0.0125,
+            "resolve": 0.0157,
+            "codegen": 21.3185,
+            "compile": 26.0828,
+            "package": 0.0008,
+            "verify": 0.0177,
+            "measured_total": 47.4481
+          },
+          "cache_hits": 0,
+          "cache_misses": 51,
+          "jobs": 2,
+          "peak_rss_kb": 204388,
+          "artifact_bytes": 13213398,
+          "error": ""
+        },
+        {
+          "label": "cached warm rebuild (incremental)",
+          "ok": true,
+          "total_seconds": 0.24099385299996356,
+          "stages": {
+            "analyze": 0.0106,
+            "resolve": 0.0084,
+            "codegen": 0.0018,
+            "compile": 0.0622,
+            "package": 0.001,
+            "verify": 0.0187,
+            "measured_total": 0.1027
+          },
+          "cache_hits": 51,
+          "cache_misses": 0,
+          "jobs": 2,
+          "peak_rss_kb": 204388,
+          "artifact_bytes": 13213347,
+          "error": ""
+        },
+        {
+          "label": "incremental (1 of N modules changed)",
+          "ok": true,
+          "total_seconds": 2.057539671000086,
+          "stages": {
+            "analyze": 0.0111,
+            "resolve": 0.0085,
+            "codegen": 0.8225,
+            "compile": 1.0619,
+            "package": 0.001,
+            "verify": 0.0176,
+            "measured_total": 1.9227
+          },
+          "cache_hits": 50,
+          "cache_misses": 1,
+          "jobs": 2,
+          "peak_rss_kb": 204388,
+          "artifact_bytes": 13221004,
+          "error": ""
+        }
+      ]
+    }
+  ]
+}
