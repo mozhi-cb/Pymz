@@ -383,9 +383,21 @@ mod tests {
             "(os_name == \"nt\" and implementation_name != \"pypy\") and extra == \"dev\"";
         let parsed = parse_node(marker);
         let evaluated = parsed.as_ref().and_then(|node| node.evaluate(&env));
+        let group_text = "os_name == \"nt\" and implementation_name != \"pypy\"";
+        let group_paren = "(os_name == \"nt\" and implementation_name != \"pypy\")";
+        let parts = split_terms(marker);
+        let stripped_parts: Option<Vec<Option<&str>>> = parts
+            .clone()
+            .map(|list| list.iter().map(|(term, _)| strip_outer_parens(term)).collect());
         assert!(
             !evaluate_marker(marker, &env),
-            "debug: parsed={parsed:?} evaluated={evaluated:?}"
+            "debug: parsed={parsed:?} evaluated={evaluated:?} \
+             top_strip={:?} parts={parts:?} stripped={stripped_parts:?} \
+             group_term={:?} group_node={:?} group_paren_strip={:?}",
+            strip_outer_parens(marker),
+            parse_term(group_text),
+            parse_node(group_text),
+            strip_outer_parens(group_paren),
         );
         assert!(evaluate_marker(
             "(os_name == \"posix\" or sys_platform == \"win32\") and python_version >= \"3\"",
