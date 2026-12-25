@@ -230,13 +230,16 @@ impl BuildCache {
                         let item_path = item.path();
                         if item_path.is_file() {
                             let _ = fs::remove_file(&item_path);
-                            removed += 1;
+                            if !is_meta(&item_path) {
+                                removed += 1;
+                            }
                         }
                     }
                 }
                 let _ = fs::remove_dir(&path);
-            } else if path.is_file() {
+            } else if path.is_file() && !is_meta(&path) {
                 let _ = fs::remove_file(&path);
+                removed += 1;
                 removed += 1;
             }
         }
@@ -325,8 +328,12 @@ mod tests {
         let root = std::env::temp_dir().join("pymz-cache-test");
         let _ = fs::remove_dir_all(&root);
         let mut cache = BuildCache::with_root(true, root.clone());
-        let artifact = root.join("src.so");
-        fs::create_dir_all(&root).unwrap();
+        // The source artifact lives OUTSIDE the cache root so statistics
+        // only ever count cached entries.
+        let work = std::env::temp_dir().join("pymz-cache-test-work");
+        let _ = fs::remove_dir_all(&work);
+        fs::create_dir_all(&work).unwrap();
+        let artifact = work.join("src.so");
         fs::write(&artifact, b"\x7fELFartifact").unwrap();
         let key = artifact_cache_key(&inputs("pkg.mod", b"x = 1\n"));
         assert!(cache.get(&key).is_none());
@@ -342,6 +349,7 @@ mod tests {
         assert_eq!(removed, 1);
         assert_eq!(cache.stats().entries, 0);
         let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&work);
     }
 
     #[test]
@@ -349,8 +357,10 @@ mod tests {
         let root = std::env::temp_dir().join("pymz-cache-corrupt");
         let _ = fs::remove_dir_all(&root);
         let mut cache = BuildCache::with_root(true, root.clone());
-        let artifact = root.join("src.so");
-        fs::create_dir_all(&root).unwrap();
+        let work = std::env::temp_dir().join("pymz-cache-corrupt-work");
+        let _ = fs::remove_dir_all(&work);
+        fs::create_dir_all(&work).unwrap();
+        let artifact = work.join("src.so");
         fs::write(&artifact, b"\x7fELFartifact").unwrap();
         let key = artifact_cache_key(&inputs("pkg.mod", b"x = 1\n"));
         cache.put(&key, &artifact).unwrap();
@@ -362,6 +372,7 @@ mod tests {
         let mut fresh = BuildCache::with_root(true, root.clone());
         assert!(fresh.get(&key).is_none()); // size mismatch: miss
         let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&work);
     }
 
     #[test]
@@ -369,12 +380,16 @@ mod tests {
         let root = std::env::temp_dir().join("pymz-cache-disabled");
         let _ = fs::remove_dir_all(&root);
         let mut cache = BuildCache::with_root(false, root.clone());
-        let artifact = root.join("src.so");
-        fs::create_dir_all(&root).unwrap();
+        let work = std::env::temp_dir().join("pymz-cache-disabled-work");
+        let _ = fs::remove_dir_all(&work);
+        fs::create_dir_all(&work).unwrap();
+        let artifact = work.join("src.so");
         fs::write(&artifact, b"data").unwrap();
         cache.put("key", &artifact).unwrap();
+        // Nothing was written into the cache root (it need not exist).
         assert!(!root.exists() || fs::read_dir(&root).unwrap().next().is_none());
         let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&work);
     }
 
     #[test]
