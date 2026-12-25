@@ -45,30 +45,102 @@ pub fn parse_wheel_filename(filename: &str) -> Option<WheelInfo> {
 }
 
 /// Target platform tags accepted for a target name (matching the Python
-/// `wheel_platform_supported`).
+/// `wheel_platform_supported`): PEP 600 manylinux tags carry one or more
+/// `_<major>_<minor>` pairs, older compat tags glue the glibc version to
+/// the family, and bare `linux_aarch64` / `aarch64` also qualify.
 fn platform_supported(tags: &WheelTags, target_name: &str) -> bool {
-    let machine = if target_name == "android-arm64" { "arm64" } else { "aarch64" };
     for platform in &tags.platform {
         if platform == "any" {
-            continue;
+            return true;
         }
-        let lowered = platform.to_ascii_lowercase();
-        let ok = lowered.contains("linux")
-            && (lowered.contains(machine) || lowered.contains("aarch64") && machine == "aarch64");
-        if ok {
+        if target_name == "linux-aarch64"
+            && (platform == "aarch64" || linux_family_platform(platform))
+        {
+            return true;
+        }
+        // No established manylinux-equivalent exists for Android CPython
+        // wheels on PyPI; only explicit android tags qualify.
+        if target_name == "android-arm64" && android_family_platform(platform) {
             return true;
         }
     }
     false
 }
 
-/// Python tag compatibility with the target interpreter version.
+/// Matches `(many|musl)?linux(_?[0-9]+)*_aarch64`.
+fn linux_family_platform(platform: &str) -> bool {
+    let Some(body) = platform.strip_suffix("_aarch64") else {
+        return false;
+    };
+    let rest = body
+        .strip_prefix("manylinux")
+        .or_else(|| body.strip_prefix("musllinux"))
+        .or_else(|| body.strip_prefix("linux"));
+    match rest {
+        Some(rest) => version_pairs(rest),
+        None => false,
+    }
+}
+
+/// Matches `android(_?[0-9]+)*_aarch64`.
+fn android_family_platform(platform: &str) -> bool {
+    let Some(body) = platform.strip_suffix("_aarch64") else {
+        return false;
+    };
+    match body.strip_prefix("android") {
+        Some(rest) => version_pairs(rest),
+        None => false,
+    }
+}
+
+/// Matches `(_?[0-9]+)*`.
+fn version_pairs(mut rest: &str) -> bool {
+    while !rest.is_empty() {
+        if let Some(stripped) = rest.strip_prefix('_') {
+            rest = stripped;
+        }
+        let digits = rest.chars().take_while(|c| c.is_ascii_digit()).count();
+        if digits == 0 {
+            return false;
+        }
+        rest = &rest[digits..];
+    }
+    true
+}
+
+/// Python tag compatibility with the target interpreter version
+/// (matching the Python `wheel_python_supported`: a qualifying python
+/// tag must pair with an ABI tag of `none`, `abi3`, or `cp3{minor}`).
 fn python_supported(tags: &WheelTags, python_version: &str) -> bool {
-    let version = format!("cp{}", python_version.replace('.', ""));
-    let version_family = format!("cp{}", python_version.split('.').next().unwrap_or("3"));
-    tags.python.iter().any(|tag| {
-        tag == "py3" || tag == "py2.py3" || tag == &version || tag == &version_family
-    })
+    let minor = match python_version.strip_prefix("3.") {
+        Some(minor) if !minor.is_empty() && minor.chars().all(|c| c.is_ascii_digit()) => minor,
+        _ => return false,
+    };
+    let minor: u32 = match minor.parse() {
+        Ok(value) => value,
+        Err(_) => return false,
+    };
+    let abi_ours = format!("cp3{minor}");
+    for python in &tags.python {
+        let py_ok = if python == "py3" || python == "py2.py3" {
+            true
+        } else if python.starts_with("cp3") && python[3..].chars().all(|c| c.is_ascii_digit())
+            || python.starts_with("py3") && python[3..].chars().all(|c| c.is_ascii_digit())
+        {
+            python[3..].parse::<u32>().map(|value| value <= minor).unwrap_or(false)
+        } else {
+            false
+        };
+        if !py_ok {
+            continue;
+        }
+        for abi in &tags.abi {
+            if abi == "none" || abi == "abi3" || *abi == abi_ours {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// A wheel is pure when every platform tag is "any".
@@ -388,6 +460,61 @@ mod tests {
             "3.11"
         )
         .is_none());
+    }
+
+    #[test]
+    fn platform_tag_forms() {
+        let tags = |platform: &str| WheelTags {
+            python: vec!["cp311".to_string()],
+            abi: vec!["cp311".to_string()],
+            platform: vec![platform.to_string()],
+        };
+        for platform in [
+            "manylinux_2_27_aarch64",
+            "manylinux_2_17_aarch64",
+            "manylinux2014_aarch64",
+            "musllinux_1_2_aarch64",
+            "linux_aarch64",
+            "aarch64",
+            "manylinux_2_17_2_28_aarch64",
+        ] {
+            assert!(platform_supported(&tags(platform), "linux-aarch64"), "{platform}");
+        }
+        for platform in [
+            "manylinux_2_27_x86_64",
+            "manylinux2014_x86_64",
+            "win_amd64",
+            "macosx_11_0_arm64",
+        ] {
+            assert!(!platform_supported(&tags(platform), "linux-aarch64"), "{platform}");
+        }
+        assert!(platform_supported(&tags("any"), "linux-aarch64"));
+        assert!(platform_supported(&tags("android_24_aarch64"), "android-arm64"));
+        assert!(!platform_supported(&tags("manylinux_2_27_aarch64"), "android-arm64"));
+    }
+
+    #[test]
+    fn python_abi_pairing() {
+        let tags = |python: &str, abi: &str| WheelTags {
+            python: vec![python.to_string()],
+            abi: vec![abi.to_string()],
+            platform: vec!["any".to_string()],
+        };
+        // abi3 wheels of an older cp tag run on newer interpreters.
+        assert!(python_supported(&tags("cp311", "abi3"), "3.11"));
+        assert!(python_supported(&tags("cp310", "abi3"), "3.11"));
+        // A cp311-cp311 wheel matches exactly.
+        assert!(python_supported(&tags("cp311", "cp311"), "3.11"));
+        // A cp312 wheel does not.
+        assert!(!python_supported(&tags("cp312", "cp312"), "3.11"));
+        // py3 with a none ABI is pure.
+        assert!(python_supported(&tags("py3", "none"), "3.11"));
+        // py3 with a specific ABI that is not ours is rejected.
+        assert!(!python_supported(&tags("py3", "cp312"), "3.11"));
+        // Real-world av wheel: cp311-abi3-manylinux.
+        let info = parse_wheel_filename("av-18.1.1-cp311-abi3-manylinux_2_28_aarch64.whl").unwrap();
+        assert!(python_supported(&info.tags, "3.11"));
+        assert!(platform_supported(&info.tags, "linux-aarch64"));
     }
 
     #[test]

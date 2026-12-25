@@ -350,28 +350,9 @@ pub fn analyze_input(options: &ConvertOptions) -> Result<AnalysisResult> {
                     continue;
                 }
             };
-            // Marker gate (extras other than the requested ones are skipped).
-            if let Some(marker_text) = &req.marker {
-                let mut env_with_extra = env.clone();
-                if let Some(extra) = req.extras.first() {
-                    env_with_extra.insert("extra".to_string(), extra.clone());
-                }
-                match marker::evaluate_marker(marker_text, &env_with_extra) {
-                    Ok(true) => {}
-                    Ok(false) => continue,
-                    Err(error) => {
-                        problems.push(format!(
-                            "{package_name}: undecidable marker {marker_text:?}: {}",
-                            error.message
-                        ));
-                        continue;
-                    }
-                }
-            }
-            if !req.extras.is_empty()
-                && !options.extras.iter().any(|wanted| req.extras.contains(wanted))
-                && package_name == canonical
-            {
+            // Marker gate mirroring the Python `_active` (extras other
+            // than the requested ones stay inactive).
+            if !marker::requirement_active(req.marker.as_deref(), &env, &options.extras) {
                 continue;
             }
             let dependency = canonical_name(&req.name);

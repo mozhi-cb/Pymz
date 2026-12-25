@@ -1,12 +1,13 @@
 //! Environment markers (PEP 508 subset), ported from the Python
-//! `markers.py` evaluation semantics: plain term comparison with
-//! version-aware ordering, `and`/`or` composition, `in`/`not in`.
+//! `markers.py` evaluation semantics: term comparison with version-aware
+//! ordering, `in`/`not in` membership, parenthesized groups, and
+//! `and`/`or` with `and` binding tighter. Undecidable or unsupported
+//! markers evaluate to "keep the dependency" (conservative, exactly like
+//! the Python reference).
 
 use std::collections::BTreeMap;
 
 use crate::version::parse_version;
-use pymz_util::PymzError;
-use pymz_util::Result;
 
 /// Marker environment for a target.
 pub fn target_environment(python_version: &str, target_name: &str) -> BTreeMap<String, String> {
@@ -30,44 +31,204 @@ pub fn target_environment(python_version: &str, target_name: &str) -> BTreeMap<S
     env
 }
 
-fn split_terms(marker: &str) -> Vec<(String, String)> {
-    // (term, joining operator to the next term)
-    let mut terms: Vec<(String, String)> = Vec::new();
-    let mut current = String::new();
-    let mut rest = marker.trim();
-    loop {
-        let and_position = rest.find(" and ");
-        let or_position = rest.find(" or ");
-        let split = match (and_position, or_position) {
-            (Some(a), Some(o)) => Some(a.min(o)),
-            (Some(a), None) => Some(a),
-            (None, Some(o)) => Some(o),
-            (None, None) => None,
-        };
-        match split {
-            Some(position) => {
-                let operator = if rest[position + 1] == 'a' { "and" } else { "or" };
-                current.push_str(rest[..position].trim());
-                terms.push((current.trim().to_string(), operator.to_string()));
-                current = String::new();
-                rest = &rest[position + operator.len() + 2..];
-            }
-            None => {
-                current.push_str(rest.trim());
-                if !current.trim().is_empty() || !terms.is_empty() {
-                    terms.push((current.trim().to_string(), String::new()));
-                }
-                break;
-            }
-        }
-    }
-    terms
+// ------------------------------------------------------------ parsing
+
+/// One marker term: `variable op quoted-value`.
+#[derive(Debug, Clone)]
+struct Term {
+    var: String,
+    op: String,
+    value: String,
 }
 
-fn plain_compare(actual: &str, op: &str, value: &str) -> Result<bool> {
-    let operators = ["==", "!=", "<=", ">=", "<", ">"];
-    if !operators.contains(&op) {
-        return Err(PymzError::new(format!("unsupported marker operator {op:?}")));
+/// A parsed marker: a chain of items joined by and/or, `and` binding
+/// tighter than `or` (PEP 508). An item is a term or a parenthesized
+/// group.
+#[derive(Debug, Clone)]
+struct Node {
+    /// (item, joiner to the next item; the last joiner is unused).
+    items: Vec<(Item, Join)>,
+}
+
+#[derive(Debug, Clone)]
+enum Item {
+    Term(Term),
+    Group(Box<Node>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Join {
+    And,
+    Or,
+}
+
+const OPERATORS: [&str; 11] = [
+    "not in", "===", "==", "!=", "~=", ">=", "<=", ">", "<", "in",
+];
+
+/// Parse one term (`var op "value"`); quotes are stripped from the value.
+fn parse_term(text: &str) -> Option<Term> {
+    for operator in OPERATORS {
+        if let Some(position) = text.find(operator) {
+            let var = text[..position].trim();
+            let raw_value = text[position + operator.len()..].trim();
+            let mut chars = var.chars();
+            let first = chars.next()?;
+            if !(first.is_ascii_alphabetic() || first == '_') {
+                return None;
+            }
+            if !var
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+            {
+                return None;
+            }
+            let value = raw_value
+                .strip_prefix('"')
+                .and_then(|v| v.strip_suffix('"'))
+                .or_else(|| raw_value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))?;
+            return Some(Term {
+                var: var.to_string(),
+                op: operator.to_string(),
+                value: value.to_string(),
+            });
+        }
+    }
+    None
+}
+
+/// Strip balanced wrapping parentheses; None when unbalanced.
+fn strip_outer_parens(text: &str) -> Option<&str> {
+    let mut work = text.trim();
+    while let Some(body) = work.strip_prefix('(').filter(|_| work.ends_with(')')) {
+        // Verify the opening paren matches the FINAL closing paren.
+        let mut depth = 0i32;
+        let mut wraps = false;
+        for (index, character) in work.char_indices() {
+            match character {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        wraps = index == work.len() - 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !wraps {
+            break;
+        }
+        work = body.trim();
+    }
+    Some(work)
+}
+
+/// Split on top-level ` and ` / ` or ` outside quotes and parentheses.
+/// Returns `(term, joiner-to-next)` pairs (the final joiner is unused),
+/// or None on malformed input.
+fn split_terms(text: &str) -> Option<Vec<(String, Join)>> {
+    let mut terms: Vec<(String, Join)> = Vec::new();
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    let bytes = text.as_bytes();
+    let mut start = 0usize;
+    let mut index = 0usize;
+    while index < bytes.len() {
+        let character = bytes[index] as char;
+        if let Some(q) = quote {
+            if character == q {
+                quote = None;
+            }
+            index += 1;
+            continue;
+        }
+        if character == '"' || character == '\'' {
+            quote = Some(character);
+            index += 1;
+            continue;
+        }
+        if character == '(' {
+            depth += 1;
+        } else if character == ')' {
+            depth -= 1;
+            if depth < 0 {
+                return None;
+            }
+        } else if (character == ' ' || character == '\t') && depth == 0 {
+            let mut matched = false;
+            for (keyword, join) in [("and", Join::And), ("or", Join::Or)] {
+                let keyword_start = index + 1;
+                let keyword_end = keyword_start + keyword.len();
+                if text.len() >= keyword_end + 1
+                    && &text[keyword_start..keyword_end] == keyword
+                    && (text.as_bytes()[keyword_end] == b' ' || text.as_bytes()[keyword_end] == b'\t')
+                {
+                    let term = text[start..index].trim();
+                    if term.is_empty() {
+                        return None;
+                    }
+                    terms.push((term.to_string(), join));
+                    index = keyword_end + 1;
+                    start = index;
+                    matched = true;
+                    break;
+                }
+            }
+            if matched {
+                continue; // do not skip the first character of the next term
+            }
+        }
+        index += 1;
+    }
+    if depth != 0 || quote.is_some() {
+        return None;
+    }
+    let tail = text[start..].trim();
+    if tail.is_empty() {
+        return None;
+    }
+    terms.push((tail.to_string(), Join::And));
+    Some(terms)
+}
+
+/// Parse a marker expression; None when the syntax is unsupported.
+fn parse_node(text: &str) -> Option<Node> {
+    let work = strip_outer_parens(text)?;
+    if work.is_empty() {
+        return None;
+    }
+    let parts = split_terms(work)?;
+    let mut items: Vec<(Item, Join)> = Vec::with_capacity(parts.len());
+    for (term_text, join) in parts {
+        let inner = strip_outer_parens(&term_text)?;
+        if inner.is_empty() {
+            return None;
+        }
+        if let Some(term) = parse_term(inner) {
+            items.push((Item::Term(term), join));
+            continue;
+        }
+        if inner == term_text.as_str() {
+            // Neither a term nor a parenthesized group: unsupported.
+            return None;
+        }
+        let group = parse_node(inner)?;
+        items.push((Item::Group(Box::new(group)), join));
+    }
+    if items.is_empty() {
+        return None;
+    }
+    Some(Node { items })
+}
+
+// ---------------------------------------------------------- evaluation
+
+/// Evaluate a comparison; None when undecidable.
+fn plain_compare(actual: &str, op: &str, value: &str) -> Option<bool> {
+    if op == "~=" {
+        return None;
     }
     let version_actual = parse_version(actual);
     let version_value = parse_version(value);
@@ -75,94 +236,93 @@ fn plain_compare(actual: &str, op: &str, value: &str) -> Result<bool> {
         (Some(a), Some(b)) => a.cmp(&b),
         _ => actual.cmp(value),
     };
-    let result = match op {
-        "==" => ordered == std::cmp::Ordering::Equal,
-        "!=" => ordered != std::cmp::Ordering::Equal,
-        "<=" => ordered != std::cmp::Ordering::Greater,
-        ">=" => ordered != std::cmp::Ordering::Less,
-        "<" => ordered == std::cmp::Ordering::Less,
-        ">" => ordered == std::cmp::Ordering::Greater,
-        _ => unreachable!(),
+    use std::cmp::Ordering::*;
+    Some(match op {
+        "==" => ordered == Equal,
+        "!=" => ordered != Equal,
+        "<=" => ordered != Greater,
+        ">=" => ordered != Less,
+        "<" => ordered == Less,
+        ">" => ordered == Greater,
+        _ => return None,
+    })
+}
+
+impl Term {
+    fn evaluate(&self, env: &BTreeMap<String, String>) -> Option<bool> {
+        let actual = env.get(&self.var)?;
+        match self.op.as_str() {
+            "in" => Some(self.value.contains(actual.as_str()) || actual.split_whitespace().any(|word| word == self.value)),
+            "not in" => Some(!(self.value.contains(actual.as_str()) || actual.split_whitespace().any(|word| word == self.value))),
+            "===" => Some(actual == &self.value),
+            "~=" => None,
+            "==" | "!=" | "<=" | ">=" | "<" | ">" => {
+                plain_compare(actual, &self.op, &self.value)
+            }
+            _ => None,
+        }
+    }
+}
+
+impl Node {
+    /// Evaluate with and/or precedence (`and` binds tighter). None when
+    /// any term is undecidable.
+    fn evaluate(&self, env: &BTreeMap<String, String>) -> Option<bool> {
+        // (item value, joiner to next)
+        let mut values: Vec<(bool, Join)> = Vec::with_capacity(self.items.len());
+        for (item, join) in &self.items {
+            let value = match item {
+                Item::Term(term) => term.evaluate(env)?,
+                Item::Group(group) => group.evaluate(env)?,
+            };
+            values.push((value, *join));
+        }
+        // Split into or-separated and-groups.
+        let mut groups: Vec<Vec<bool>> = vec![Vec::new()];
+        for (value, join) in values {
+            groups.last_mut()?.push(value);
+            if join == Join::Or {
+                groups.push(Vec::new());
+            }
+        }
+        let tail = groups.last()?;
+        if tail.is_empty() {
+            return None; // trailing "or": invalid chain
+        }
+        Some(groups.iter().any(|group| group.iter().all(|value| *value)))
+    }
+}
+
+/// Evaluate a marker against an environment. Unsupported syntax or
+/// undecidable terms evaluate to `true` — the requirement is kept
+/// (conservative, matching the Python reference).
+pub fn evaluate_marker(marker: &str, env: &BTreeMap<String, String>) -> bool {
+    match parse_node(marker) {
+        None => true,
+        Some(node) => node.evaluate(env).unwrap_or(true),
+    }
+}
+
+/// Requirement activity gate mirroring the Python `_active`: a marker
+/// passes with `extra == ""`, or with any of the requested extras.
+pub fn requirement_active(
+    marker: Option<&str>,
+    env: &BTreeMap<String, String>,
+    extras: &[String],
+) -> bool {
+    let Some(marker) = marker else {
+        return true;
     };
-    Ok(result)
-}
-
-fn evaluate_term(term: &str, env: &BTreeMap<String, String>) -> Result<bool> {
-    let term = term.trim();
-    let term = term
-        .strip_prefix('(')
-        .and_then(|t| t.strip_suffix(')'))
-        .map(str::trim)
-        .unwrap_or(term);
-    // "not in" / "in" membership: either side may be the variable.
-    for (needle, negate) in [(" not in ", true), (" in ", false)] {
-        if let Some(position) = term.find(needle) {
-            let left = term[..position].trim();
-            let right = term[position + needle.len()..].trim();
-            let left_value = resolve_value(left, env)?;
-            let right_value = resolve_value(right, env)?;
-            let contained = right_value.contains(left_value.as_str());
-            return Ok(if negate { !contained } else { contained });
-        }
+    let mut base = env.clone();
+    base.insert("extra".to_string(), String::new());
+    if evaluate_marker(marker, &base) {
+        return true;
     }
-    let operators = ["==", "!=", "<=", ">=", "<", ">"];
-    for operator in operators {
-        if let Some(position) = term.find(operator) {
-            let variable = term[..position].trim();
-            let value = term[position + operator.len()..].trim().trim_matches('"').trim_matches('\'');
-            let actual = lookup(variable, env)?;
-            return plain_compare(&actual, operator, value);
-        }
-    }
-    Err(PymzError::new(format!("cannot evaluate marker term {term:?}")))
-}
-
-fn lookup(variable: &str, env: &BTreeMap<String, String>) -> Result<String> {
-    if let Some(value) = env.get(variable) {
-        return Ok(value.clone());
-    }
-    // Environment variables in markers (`os.environ` style) are refused.
-    Err(PymzError::new(format!(
-        "unknown marker variable {variable:?} (fail closed)"
-    )))
-}
-
-/// Resolve one operand: a marker variable when it is one, otherwise a
-/// quoted literal.
-fn resolve_value(operand: &str, env: &BTreeMap<String, String>) -> Result<String> {
-    if let Some(value) = env.get(operand) {
-        return Ok(value.clone());
-    }
-    let stripped = operand.trim_matches('"').trim_matches('\'');
-    if operand != stripped {
-        return Ok(stripped.to_string());
-    }
-    lookup(operand, env)
-}
-
-/// Evaluate a marker string against an environment. Undecidable or
-/// unknown constructs are errors (the caller decides whether that means
-/// inactive).
-pub fn evaluate_marker(marker: &str, env: &BTreeMap<String, String>) -> Result<bool> {
-    let terms = split_terms(marker);
-    if terms.is_empty() {
-        return Err(PymzError::new("empty marker".to_string()));
-    }
-    // Fold left-to-right; terms[i].1 holds the operator joining term i
-    // to term i+1. Standard precedence applies (and binds tighter than
-    // or in PEP 508; a flat fold is only correct for single-operator
-    // chains, which is what real metadata uses).
-    let mut value = evaluate_term(&terms[0].0, env)?;
-    for index in 1..terms.len() {
-        let term_value = evaluate_term(&terms[index].0, env)?;
-        let operator = terms[index - 1].1.as_str();
-        if operator == "or" {
-            value = value || term_value;
-        } else {
-            value = value && term_value;
-        }
-    }
-    Ok(value)
+    extras.iter().any(|extra| {
+        let mut with_extra = env.clone();
+        with_extra.insert("extra".to_string(), extra.clone());
+        evaluate_marker(marker, &with_extra)
+    })
 }
 
 #[cfg(test)]
@@ -176,11 +336,11 @@ mod tests {
     #[test]
     fn simple_comparisons() {
         let env = env();
-        assert!(evaluate_marker("python_version >= '3.6'", &env).unwrap());
-        assert!(!evaluate_marker("python_version < '3'", &env).unwrap());
-        assert!(evaluate_marker("sys_platform == 'linux'", &env).unwrap());
-        assert!(evaluate_marker("platform_machine == 'aarch64'", &env).unwrap());
-        assert!(evaluate_marker("os_name == 'posix'", &env).unwrap());
+        assert!(evaluate_marker("python_version >= '3.6'", &env));
+        assert!(!evaluate_marker("python_version < '3'", &env));
+        assert!(evaluate_marker("sys_platform == 'linux'", &env));
+        assert!(evaluate_marker("platform_machine == 'aarch64'", &env));
+        assert!(evaluate_marker("os_name == 'posix'", &env));
     }
 
     #[test]
@@ -189,30 +349,85 @@ mod tests {
         assert!(evaluate_marker(
             "python_version >= '3.6' and sys_platform == 'linux'",
             &env
-        )
-        .unwrap());
+        ));
         assert!(evaluate_marker(
             "sys_platform == 'windows' or python_version >= '3'",
             &env
-        )
-        .unwrap());
+        ));
         assert!(!evaluate_marker(
             "sys_platform == 'windows' and python_version >= '3'",
             &env
-        )
-        .unwrap());
+        ));
     }
 
     #[test]
     fn membership() {
         let env = env();
-        assert!(evaluate_marker("'linux' in sys_platform", &env).unwrap());
-        assert!(evaluate_marker("'win' not in sys_platform", &env).unwrap());
+        assert!(evaluate_marker("'linux' in sys_platform", &env));
+        assert!(evaluate_marker("'win' not in sys_platform", &env));
     }
 
     #[test]
-    fn unknown_variables_fail_closed() {
+    fn parenthesized_groups() {
         let env = env();
-        assert!(evaluate_marker("mystery_var == 'x'", &env).is_err());
+        assert!(!evaluate_marker(
+            "(os_name == \"nt\" and implementation_name != \"pypy\") and extra == \"dev\"",
+            &env
+        ));
+        assert!(evaluate_marker(
+            "(os_name == \"posix\" or sys_platform == \"win32\") and python_version >= \"3\"",
+            &env
+        ));
+        assert!(!evaluate_marker(
+            "(os_name == \"nt\" or sys_platform == \"win32\") and python_version >= \"3\"",
+            &env
+        ));
+        assert!(!evaluate_marker(
+            "((os_name == \"nt\" or sys_platform == \"win32\") and extra == \"dev\")",
+            &env
+        ));
+    }
+
+    #[test]
+    fn precedence_and_binds_tighter() {
+        let env = env();
+        assert!(evaluate_marker(
+            "os_name == \"windows\" or os_name == \"posix\" and python_version >= \"3\"",
+            &env
+        ));
+        assert!(!evaluate_marker(
+            "os_name == \"windows\" or os_name == \"nt\" and python_version >= \"3\"",
+            &env
+        ));
+    }
+
+    #[test]
+    fn unparseable_and_unknown_fail_open() {
+        let env = env();
+        // Unsupported syntax keeps the requirement (conservative).
+        assert!(evaluate_marker("garbage", &env));
+        assert!(evaluate_marker("(a", &env));
+        // Unknown variables are undecidable, which also keeps it.
+        assert!(evaluate_marker("mystery_var == 'x'", &env));
+        // ~= on plain strings is undecidable: kept.
+        assert!(evaluate_marker("platform_release ~= '5'", &env));
+    }
+
+    #[test]
+    fn requirement_activity_gate() {
+        let env = env();
+        assert!(requirement_active(None, &env, &[]));
+        assert!(!requirement_active(Some("extra == \"gui\""), &env, &[]));
+        assert!(requirement_active(Some("extra == \"gui\""), &env, &["gui"]));
+        assert!(requirement_active(
+            Some("python_full_version >= \"3.13\" or extra == \"gui\""),
+            &env,
+            &["gui"]
+        ));
+        assert!(!requirement_active(
+            Some("python_full_version >= \"3.13\" or extra == \"gui\""),
+            &env,
+            &[]
+        ));
     }
 }

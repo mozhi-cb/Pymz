@@ -231,24 +231,117 @@ _MARKER_TERM = re.compile(
 
 @dataclass(frozen=True)
 class Marker:
-    """A parsed environment marker expression (and/or of one or more terms)."""
+    """A parsed environment marker expression (and/or of one or more terms).
 
-    # (var, op, value, joiner) — joiner of the first clause is unused.
-    clauses: tuple[tuple[str, str, str, str], ...]
+    ``clauses`` holds ``(var, op, value, joiner)`` tuples where the joiner
+    is the operator joining this clause to the *next* one (the last
+    clause's joiner is ``""``). A clause may instead be a nested group:
+    ``(marker, "", "", joiner)`` — the value of a parenthesized
+    sub-expression. ``and`` binds tighter than ``or`` (PEP 508).
+    """
+
+    clauses: tuple[tuple, ...]
 
     def evaluate(self, env: dict[str, str]) -> bool | None:
-        result: bool | None = None
+        # (term, joiner_to_next); nested groups evaluate recursively.
+        terms: list[tuple[bool, str]] = []
         for var, op, value, joiner in self.clauses:
-            term = _evaluate_term(var, op, value, env)
+            if isinstance(var, Marker):
+                term = var.evaluate(env)
+            else:
+                term = _evaluate_term(var, op, value, env)
             if term is None:
                 return None
-            if result is None:
-                result = term
-            elif joiner == "and":
-                result = result and term
-            else:
-                result = result or term
-        return result
+            terms.append((bool(term), joiner))
+        # Precedence: split into or-separated and-groups.
+        groups: list[list[bool]] = [[]]
+        for term, joiner in terms:
+            groups[-1].append(term)
+            if joiner == "or":
+                groups.append([])
+        if not groups[-1]:
+            return None  # trailing "or" — invalid chain
+        return any(all(group) for group in groups)
+
+
+def _strip_outer_parens(text: str) -> str | None:
+    """Strip balanced wrapping parentheses; None when unbalanced."""
+    work = text.strip()
+    while work.startswith("(") and work.endswith(")"):
+        depth = 0
+        wraps = False
+        for index, character in enumerate(work):
+            if character == "(":
+                depth += 1
+            elif character == ")":
+                depth -= 1
+                if depth == 0:
+                    wraps = index == len(work) - 1
+                    break
+        if not wraps:
+            break
+        work = work[1:-1].strip()
+    return work
+
+
+def _split_terms(text: str) -> list[tuple[str, str]] | None:
+    """Split on top-level `` and `` / `` or `` outside quotes and parens.
+
+    Returns ``(term, joiner_to_next)`` pairs ending with a ``""`` joiner,
+    or None when the syntax is malformed.
+    """
+    terms: list[tuple[str, str]] = []
+    depth = 0
+    quote: str | None = None
+    start = 0
+    index = 0
+    length = len(text)
+    while index < length:
+        character = text[index]
+        if quote is not None:
+            if character == quote:
+                quote = None
+            index += 1
+            continue
+        if character in "\"'":
+            quote = character
+            index += 1
+            continue
+        if character == "(":
+            depth += 1
+        elif character == ")":
+            depth -= 1
+            if depth < 0:
+                return None
+        elif character in " \t" and depth == 0:
+            matched = False
+            for keyword in ("and", "or"):
+                keyword_start = index + 1
+                keyword_end = keyword_start + len(keyword)
+                if (
+                    text.startswith(keyword, keyword_start)
+                    and keyword_end < length
+                    and text[keyword_end] in " \t"
+                ):
+                    term = text[start:index].strip()
+                    if not term:
+                        return None
+                    terms.append((term, keyword))
+                    index = keyword_end + 1
+                    start = index
+                    matched = True
+                    break
+            if matched:
+                continue  # do not skip the first character of the next term
+        index += 1
+    if depth != 0 or quote is not None:
+        return None
+    tail = text[start:].strip()
+    if not tail:
+        return None  # empty term or trailing operator
+    terms.append((tail, ""))
+    return terms
+
 
 
 def _evaluate_term(var: str, op: str, value: str, env: dict[str, str]) -> bool | None:
@@ -290,29 +383,34 @@ def _plain_compare(actual: str, op: str, value: str) -> bool | None:
 def parse_marker(text: str | None) -> Marker | None:
     """Parse a marker string into clauses, or None when unsupported.
 
-    Supports flat ``term and/or term`` chains (the common form). Parenthesized
-    grouping is not supported: it returns None and callers treat the marker
-    as unparsed (kept, flagged) instead of guessing.
+    Supports ``and``/``or`` chains with parenthesized sub-expressions
+    (the forms real PyPI metadata uses). Genuinely unsupported syntax
+    returns None and callers treat the marker as unparsed.
     """
     if not text:
         return None
-    work = text.strip()
-    if "(" in work or ")" in work:
+    work = _strip_outer_parens(text)
+    if work is None or not work:
         return None
-    clauses: list[tuple[str, str, str, str]] = []
-    # split on " and " / " or " while keeping the operator
-    pieces = re.split(r"\s+(and|or)\s+", work)
-    # pieces: [term, joiner, term, joiner, term, ...]
-    pending_joiner = "and"
-    for index, piece in enumerate(pieces):
-        if index % 2 == 1:  # the joiner before the next term
-            pending_joiner = piece
-            continue
-        match = _MARKER_TERM.match(piece)
-        if not match:
+    terms = _split_terms(work)
+    if terms is None:
+        return None
+    clauses: list[tuple] = []
+    for term_text, joiner in terms:
+        inner = _strip_outer_parens(term_text)
+        if inner is None or not inner:
             return None
-        value = match.group(4) if match.group(4) is not None else match.group(5)
-        clauses.append((match.group(1), match.group(2), value, pending_joiner))
+        match = _MARKER_TERM.match(inner)
+        if match:
+            value = match.group(4) if match.group(4) is not None else match.group(5)
+            clauses.append((match.group(1), match.group(2), value, joiner))
+            continue
+        if inner == term_text:
+            return None  # not a term and no parens stripped — no progress
+        nested = parse_marker(inner)
+        if nested is None:
+            return None
+        clauses.append((nested, "", "", joiner))
     return Marker(tuple(clauses)) if clauses else None
 
 
