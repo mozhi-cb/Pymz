@@ -352,7 +352,7 @@ pub fn build_package(
         .clone()
         .ok_or_else(|| PymzError::new("Cython missing. Install with: python -m pip install Cython".to_string()))?;
     let task_refs: Vec<&ModuleTask> = tasks.iter().collect();
-    let generate_results = run_parallel(tasks.len(), jobs, |index| -> Result<PathBuf, String> {
+    let generate_results = run_parallel(tasks.len(), jobs, |index| -> std::result::Result<PathBuf, String> {
         let task: &ModuleTask = task_refs[index];
         if task.cached_path.is_some() {
             return Ok(PathBuf::new());
@@ -387,7 +387,7 @@ pub fn build_package(
         }
     };
     let include_dir: Option<PathBuf> = options.python_include.clone();
-    let compile_results = run_parallel(tasks.len(), jobs, |index| -> Result<PathBuf, String> {
+    let compile_results = run_parallel(tasks.len(), jobs, |index| -> std::result::Result<PathBuf, String> {
         let task: &ModuleTask = task_refs[index];
         if let Some(cached) = &task.cached_path {
             if let Some(parent) = task.artifact.parent() {
